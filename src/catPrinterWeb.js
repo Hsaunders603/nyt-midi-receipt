@@ -15,13 +15,20 @@
   const BYTES_PER_ROW = PRINT_WIDTH / 8; // 48 bytes
 
   const SERVICE_UUIDS = [
-    0xae30,
-    0xae31,
     '0000ae30-0000-1000-8000-00805f9b34fb',
     '0000ae31-0000-1000-8000-00805f9b34fb',
+    '0000ae3a-0000-1000-8000-00805f9b34fb',
+    '0000ff00-0000-1000-8000-00805f9b34fb',
   ];
-  const WRITE_CHAR_UUIDS = [0xae01, '0000ae01-0000-1000-8000-00805f9b34fb'];
-  const NOTIFY_CHAR_UUIDS = [0xae02, '0000ae02-0000-1000-8000-00805f9b34fb'];
+  const WRITE_CHAR_UUIDS = [
+    '0000ae01-0000-1000-8000-00805f9b34fb',
+    '0000ae03-0000-1000-8000-00805f9b34fb',
+    '0000ff02-0000-1000-8000-00805f9b34fb',
+  ];
+  const NOTIFY_CHAR_UUIDS = [
+    '0000ae02-0000-1000-8000-00805f9b34fb',
+    '0000ff01-0000-1000-8000-00805f9b34fb',
+  ];
 
   const CMD = {
     FEED_PAPER: 0xa1,
@@ -137,6 +144,14 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  function formatErr(step, err) {
+    const detail =
+      err && typeof err === 'object'
+        ? err.message || err.name || JSON.stringify(err)
+        : String(err);
+    return new Error(`[${step}] ${detail}`);
+  }
+
   async function findFirstCharacteristic(service, uuids) {
     for (const uuid of uuids) {
       try {
@@ -148,7 +163,7 @@
     return null;
   }
 
-  async function findService(server) {
+  async function findService(server, log) {
     for (const uuid of SERVICE_UUIDS) {
       try {
         return await server.getPrimaryService(uuid);
@@ -156,22 +171,49 @@
         // try next UUID
       }
     }
-    throw new Error('Could not find Cat Printer BLE service (0xAE30). Check printer compatibility.');
+    if (typeof server.getPrimaryServices === 'function') {
+      try {
+        const list = await server.getPrimaryServices();
+        const found = list.map((s) => s.uuid).join(', ');
+        if (log) log(`Available services: ${found || 'none'}`);
+      } catch (e) {
+        if (log) log(`getPrimaryServices failed: ${e && e.message ? e.message : e}`);
+      }
+    }
+    throw new Error('Could not find Cat Printer BLE service (0xAE30).');
   }
 
-  async function writeChunk(char, chunk) {
-    if (typeof char.writeValueWithoutResponse === 'function') {
-      await char.writeValueWithoutResponse(chunk);
-    } else if (typeof char.writeValue === 'function') {
-      await char.writeValue(chunk);
-    } else {
+  function createWriter(char, log) {
+    let mode = typeof char.writeValueWithoutResponse === 'function' ? 'noresp' : 'write';
+    return async (chunk) => {
+      if (mode === 'noresp') {
+        try {
+          await char.writeValueWithoutResponse(chunk);
+          return;
+        } catch (err) {
+          if (log) log(`writeValueWithoutResponse fallback (${err && err.message ? err.message : err})`);
+          mode = typeof char.writeValueWithResponse === 'function' ? 'withresp' : 'write';
+        }
+      }
+      if (mode === 'withresp' && typeof char.writeValueWithResponse === 'function') {
+        await char.writeValueWithResponse(chunk);
+        return;
+      }
+      if (typeof char.writeValue === 'function') {
+        await char.writeValue(chunk);
+        return;
+      }
       throw new Error('BLE characteristic is not writable');
-    }
+    };
   }
 
   let activeConnection = null;
 
-  async function connect(onStatus) {
+  async function connect(onStatus, onLog) {
+    const log = (msg) => {
+      if (onLog) onLog(msg);
+    };
+
     if (typeof navigator === 'undefined' || !navigator.bluetooth) {
       throw new Error(
         'Web Bluetooth is not available in this browser. On iPhone, open this page in Bluefy; on Android/Desktop, use Chrome or Edge.'
@@ -179,29 +221,67 @@
     }
 
     if (activeConnection && activeConnection.device && activeConnection.device.gatt.connected) {
+      log(`Reusing connection to ${activeConnection.device.name || 'printer'}`);
       return activeConnection;
     }
 
-    if (onStatus) onStatus('Select your C17 printer...');
-    const device = await navigator.bluetooth.requestDevice({
-      acceptAllDevices: true,
-      optionalServices: SERVICE_UUIDS,
-    });
+    let device;
+    try {
+      if (onStatus) onStatus('Select your C17 printer...');
+      log('requestDevice(acceptAllDevices: true)...');
+      device = await navigator.bluetooth.requestDevice({
+        acceptAllDevices: true,
+        optionalServices: SERVICE_UUIDS,
+      });
+    } catch (err) {
+      throw formatErr('requestDevice', err);
+    }
 
-    if (onStatus) onStatus(`Connecting to ${device.name || 'printer'}...`);
-    const server = await device.gatt.connect();
-    const service = await findService(server);
-    const writeChar = await findFirstCharacteristic(service, WRITE_CHAR_UUIDS);
-    if (!writeChar) {
-      throw new Error('Printer write characteristic (0xAE01) not found.');
+    log(`Selected: ${device.name || '(unnamed)'} (${device.id || 'no id'})`);
+
+    let server;
+    try {
+      if (onStatus) onStatus(`Connecting to ${device.name || 'printer'}...`);
+      log('gatt.connect()...');
+      server = await device.gatt.connect();
+    } catch (err) {
+      throw formatErr('gatt.connect', err);
+    }
+
+    let service;
+    try {
+      log('getPrimaryService()...');
+      service = await findService(server, log);
+      log(`Using service ${service.uuid}`);
+    } catch (err) {
+      throw formatErr('getPrimaryService', err);
+    }
+
+    let writeChar;
+    try {
+      log('getCharacteristic()...');
+      writeChar = await findFirstCharacteristic(service, WRITE_CHAR_UUIDS);
+      if (!writeChar) {
+        if (typeof service.getCharacteristics === 'function') {
+          try {
+            const chars = await service.getCharacteristics();
+            log(`Available chars: ${chars.map((c) => c.uuid).join(', ')}`);
+          } catch {}
+        }
+        throw new Error('Write characteristic (0xAE01) not found.');
+      }
+      log(`Using write char ${writeChar.uuid}`);
+    } catch (err) {
+      throw formatErr('getCharacteristic', err);
     }
 
     const notifyChar = await findFirstCharacteristic(service, NOTIFY_CHAR_UUIDS);
     if (notifyChar && typeof notifyChar.startNotifications === 'function') {
       try {
         await notifyChar.startNotifications();
-      } catch {
-        // optional
+        log(`Subscribed to notify char ${notifyChar.uuid}`);
+      } catch (err) {
+        log(`Notify skipped (${err && err.message ? err.message : err})`);
       }
     }
 
@@ -215,7 +295,7 @@
       { once: true }
     );
 
-    activeConnection = { device, server, writeChar };
+    activeConnection = { device, server, writeChar, write: createWriter(writeChar, log) };
     return activeConnection;
   }
 
@@ -239,10 +319,14 @@
     return ctx.getImageData(0, 0, PRINT_WIDTH, targetHeight);
   }
 
-  async function sendStream(writeChar, buffer, { chunkSize = 100, delayMs = 18, onProgress } = {}) {
+  async function sendStream(writeFn, buffer, { chunkSize = 100, delayMs = 18, onProgress } = {}) {
     for (let offset = 0; offset < buffer.length; offset += chunkSize) {
       const end = Math.min(buffer.length, offset + chunkSize);
-      await writeChunk(writeChar, buffer.subarray(offset, end));
+      try {
+        await writeFn(buffer.subarray(offset, end));
+      } catch (err) {
+        throw formatErr(`write@${offset}`, err);
+      }
       if (onProgress) onProgress(end, buffer.length);
       if (delayMs > 0) await sleep(delayMs);
     }
@@ -250,9 +334,9 @@
 
   async function printImageUrl(
     imageUrl,
-    { darkness = 'normal', feedRows = 80, chunkSize = 100, delayMs = 18, onStatus, onProgress } = {}
+    { darkness = 'normal', feedRows = 80, chunkSize = 100, delayMs = 18, onStatus, onProgress, onLog } = {}
   ) {
-    const conn = await connect(onStatus);
+    const conn = await connect(onStatus, onLog);
     if (onStatus) onStatus('Preparing image...');
     const imageData = await loadImageToCanvas(imageUrl);
     const rows = encodeImageData(imageData);
@@ -260,18 +344,21 @@
     const stream = concatPackets(buildPrintJob(rows, { energy, feedRows }));
 
     if (onStatus) onStatus(`Printing ${rows.length} lines...`);
-    await sendStream(conn.writeChar, stream, { chunkSize, delayMs, onProgress });
+    if (onLog) onLog(`Streaming ${stream.length} bytes (${rows.length} lines)...`);
+    await sendStream(conn.write, stream, { chunkSize, delayMs, onProgress });
     if (onStatus) onStatus('Print sent!');
+    if (onLog) onLog('Done.');
   }
 
-  async function feedPaper(rows = 64, { onStatus } = {}) {
-    const conn = await connect(onStatus);
+  async function feedPaper(rows = 64, { onStatus, onLog } = {}) {
+    const conn = await connect(onStatus, onLog);
     const stream = concatPackets([
       makePacket(CMD.SET_SPEED, [0x19]),
       makePacket(CMD.FEED_PAPER, uint16LE(rows)),
     ]);
-    await sendStream(conn.writeChar, stream, { chunkSize: 100, delayMs: 18 });
+    await sendStream(conn.write, stream, { chunkSize: 100, delayMs: 18 });
     if (onStatus) onStatus('Paper fed.');
+    if (onLog) onLog('Paper fed.');
   }
 
   return {

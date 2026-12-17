@@ -135,6 +135,7 @@ function renderIndexHtml(todayMeta, archiveMap) {
     .status { font-size: 0.9rem; color: #333; margin-top: 0.4rem; }
     .warn { font-size: 0.85rem; color: #7a4b00; background: #fff7e6; border: 1px solid #f0d59b; border-radius: 6px; padding: 0.5rem 0.75rem; margin-top: 0.6rem; display: none; }
     progress { width: 100%; height: 8px; margin-top: 0.4rem; display: none; }
+    pre#bleLog { font-size: 0.78rem; background: #f1f1f1; padding: 0.5rem; border-radius: 5px; margin: 0.5rem 0 0; white-space: pre-wrap; display: none; max-height: 140px; overflow-y: auto; }
     label { font-size: 0.9rem; display: inline-flex; align-items: center; gap: 0.35rem; }
     select { padding: 0.35rem 0.5rem; border: 1px solid #bbb; border-radius: 5px; font-size: 0.9rem; background: #fff; }
     img { max-width: 100%; height: auto; border: 1px solid #ddd; background: #fff; }
@@ -163,6 +164,7 @@ function renderIndexHtml(todayMeta, archiveMap) {
     </div>
     <progress id="printProgress" value="0" max="1"></progress>
     <div id="printStatus" class="status">Ready for C17 / Cat Printer BLE.</div>
+    <pre id="bleLog"></pre>
     <div id="bleWarn" class="warn">Web Bluetooth is not supported in this browser. To use <strong>Send to Printer</strong> on iPhone, open this page in the <strong>Bluefy</strong> browser app (or use Chrome/Edge on Android/Desktop).</div>
   </div>
 
@@ -185,9 +187,16 @@ ${listItems}
       const answersToggle = document.getElementById('answersToggle');
       const darknessSelect = document.getElementById('darknessSelect');
       const statusEl = document.getElementById('printStatus');
+      const logEl = document.getElementById('bleLog');
       const progressEl = document.getElementById('printProgress');
       const warnEl = document.getElementById('bleWarn');
       const previewImg = document.getElementById('previewImg');
+
+      function appendLog(msg) {
+        logEl.style.display = 'block';
+        logEl.textContent += (logEl.textContent ? '\n' : '') + msg;
+        logEl.scrollTop = logEl.scrollHeight;
+      }
 
       if (!navigator.bluetooth) {
         warnEl.style.display = 'block';
@@ -205,19 +214,23 @@ ${listItems}
 
       async function runPrint(imageUrl) {
         setBusy(true);
+        logEl.textContent = '';
         progressEl.style.display = 'block';
         progressEl.value = 0;
         try {
           await window.CatPrinter.printImageUrl(imageUrl, {
             darkness: darknessSelect.value,
             onStatus: (msg) => { statusEl.textContent = msg; },
+            onLog: appendLog,
             onProgress: (sent, total) => {
               progressEl.max = total;
               progressEl.value = sent;
             },
           });
         } catch (err) {
-          statusEl.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+          const msg = err && err.message ? err.message : String(err);
+          statusEl.textContent = 'Error: ' + msg;
+          appendLog('ERROR: ' + msg);
         } finally {
           setBusy(false);
         }
@@ -229,12 +242,16 @@ ${listItems}
 
       feedBtn.addEventListener('click', async () => {
         setBusy(true);
+        logEl.textContent = '';
         try {
           await window.CatPrinter.feedPaper(64, {
             onStatus: (msg) => { statusEl.textContent = msg; },
+            onLog: appendLog,
           });
         } catch (err) {
-          statusEl.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+          const msg = err && err.message ? err.message : String(err);
+          statusEl.textContent = 'Error: ' + msg;
+          appendLog('ERROR: ' + msg);
         } finally {
           setBusy(false);
         }
