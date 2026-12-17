@@ -3,34 +3,136 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NYT Midi Crossword — Booty Call</title>
+  <title>NYT Midi Crossword — Eat Your Words</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 600px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; color: #111; }
-    .links { display: flex; gap: 0.75rem; flex-wrap: wrap; margin: 1rem 0; }
-    .links a { padding: 0.5rem 0.85rem; border: 1px solid #222; border-radius: 6px; text-decoration: none; color: #111; font-weight: 600; }
+    .links, .printer-controls { display: flex; gap: 0.65rem; flex-wrap: wrap; align-items: center; margin: 1rem 0; }
+    .links a, button { padding: 0.5rem 0.85rem; border: 1px solid #222; border-radius: 6px; text-decoration: none; color: #111; background: #fff; font-weight: 600; font-size: 0.95rem; cursor: pointer; }
+    button.primary { background: #111; color: #fff; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.mini-print { padding: 0.15rem 0.5rem; font-size: 0.8rem; margin-left: 0.35rem; }
+    .printer-box { border: 1px solid #ddd; border-radius: 8px; padding: 0.85rem 1rem; margin: 1rem 0; background: #fafafa; }
+    .status { font-size: 0.9rem; color: #333; margin-top: 0.4rem; }
+    .warn { font-size: 0.85rem; color: #7a4b00; background: #fff7e6; border: 1px solid #f0d59b; border-radius: 6px; padding: 0.5rem 0.75rem; margin-top: 0.6rem; display: none; }
+    progress { width: 100%; height: 8px; margin-top: 0.4rem; display: none; }
+    label { font-size: 0.9rem; display: inline-flex; align-items: center; gap: 0.35rem; }
+    select { padding: 0.35rem 0.5rem; border: 1px solid #bbb; border-radius: 5px; font-size: 0.9rem; background: #fff; }
     img { max-width: 100%; height: auto; border: 1px solid #ddd; background: #fff; }
     ul { padding-left: 1.25rem; }
+    li { margin-bottom: 0.35rem; }
   </style>
 </head>
 <body>
   <h1>NYT Midi Crossword</h1>
-  <p><strong>Booty Call</strong><br>Wednesday, December 16, 2026<br>By John Kugelman</p>
+  <p><strong>Eat Your Words</strong><br>Thursday, December 17, 2026<br>By Paolo Pasco</p>
+
+  <div class="printer-box">
+    <div class="printer-controls">
+      <button type="button" id="printBtn" class="primary">Send to Printer</button>
+      <button type="button" id="feedBtn">Feed Paper</button>
+      <label><input type="checkbox" id="answersToggle"> Include answers</label>
+      <label>Darkness
+        <select id="darknessSelect">
+          <option value="light">Light</option>
+          <option value="normal" selected>Normal</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </div>
+    <progress id="printProgress" value="0" max="1"></progress>
+    <div id="printStatus" class="status">Ready for C17 / Cat Printer BLE.</div>
+    <div id="bleWarn" class="warn">Web Bluetooth is not supported in this browser. To use <strong>Send to Printer</strong> on iPhone, open this page in the <strong>Bluefy</strong> browser app (or use Chrome/Edge on Android/Desktop).</div>
+  </div>
+
   <div class="links">
     <a href="./today.png">today.png</a>
     <a href="./today-answers.png">today-answers.png</a>
     <a href="./today-grid.png">today-grid.png</a>
   </div>
-  <p><a href="./today.png"><img src="./today.png" alt="Today's NYT Midi Crossword"></a></p>
+  <p><a href="./today.png"><img id="previewImg" src="./today.png" alt="Today's NYT Midi Crossword"></a></p>
   <h2>Archive</h2>
   <ul>
-      <li><a href="./12162026.png">2026-12-16 (12162026) — Booty Call</a> (<a href="./12162026-answers.png">answers</a>)</li>
-      <li><a href="./12152026.png">2026-12-15 (12152026) — Urban Centers</a> (<a href="./12152026-answers.png">answers</a>)</li>
-      <li><a href="./12142026.png">2026-12-14 (12142026) — A-head of the Game</a> (<a href="./12142026-answers.png">answers</a>)</li>
-      <li><a href="./12132026.png">2026-12-13 (12132026) — Big Tip</a> (<a href="./12132026-answers.png">answers</a>)</li>
-      <li><a href="./12122026.png">2026-12-12 (12122026) — Tangled Web</a> (<a href="./12122026-answers.png">answers</a>)</li>
-      <li><a href="./12112026.png">2026-12-11 (12112026) — Counterfeit Bags</a> (<a href="./12112026-answers.png">answers</a>)</li>
-      <li><a href="./12102026.png">2026-12-10 (12102026) — Eyes Front!</a> (<a href="./12102026-answers.png">answers</a>)</li>
-      <li><a href="./12092026.png">2026-12-09 (12092026) — Social Animal</a> (<a href="./12092026-answers.png">answers</a>)</li>
+      <li><a href="./12172026.png">2026-12-17 (12172026) — Eat Your Words</a> (<a href="./12172026-answers.png">answers</a>) <button type="button" class="mini-print" data-src="./12172026.png" data-ans-src="./12172026-answers.png">Print</button></li>
+      <li><a href="./12162026.png">2026-12-16 (12162026) — Booty Call</a> (<a href="./12162026-answers.png">answers</a>) <button type="button" class="mini-print" data-src="./12162026.png" data-ans-src="./12162026-answers.png">Print</button></li>
+      <li><a href="./12152026.png">2026-12-15 (12152026) — Urban Centers</a> (<a href="./12152026-answers.png">answers</a>) <button type="button" class="mini-print" data-src="./12152026.png" data-ans-src="./12152026-answers.png">Print</button></li>
+      <li><a href="./12142026.png">2026-12-14 (12142026) — A-head of the Game</a> (<a href="./12142026-answers.png">answers</a>) <button type="button" class="mini-print" data-src="./12142026.png" data-ans-src="./12142026-answers.png">Print</button></li>
+      <li><a href="./12132026.png">2026-12-13 (12132026) — Big Tip</a> (<a href="./12132026-answers.png">answers</a>) <button type="button" class="mini-print" data-src="./12132026.png" data-ans-src="./12132026-answers.png">Print</button></li>
+      <li><a href="./12122026.png">2026-12-12 (12122026) — Tangled Web</a> (<a href="./12122026-answers.png">answers</a>) <button type="button" class="mini-print" data-src="./12122026.png" data-ans-src="./12122026-answers.png">Print</button></li>
+      <li><a href="./12112026.png">2026-12-11 (12112026) — Counterfeit Bags</a> (<a href="./12112026-answers.png">answers</a>) <button type="button" class="mini-print" data-src="./12112026.png" data-ans-src="./12112026-answers.png">Print</button></li>
+      <li><a href="./12102026.png">2026-12-10 (12102026) — Eyes Front!</a> (<a href="./12102026-answers.png">answers</a>) <button type="button" class="mini-print" data-src="./12102026.png" data-ans-src="./12102026-answers.png">Print</button></li>
+      <li><a href="./12092026.png">2026-12-09 (12092026) — Social Animal</a> (<a href="./12092026-answers.png">answers</a>) <button type="button" class="mini-print" data-src="./12092026.png" data-ans-src="./12092026-answers.png">Print</button></li>
   </ul>
+
+  <script src="./cat-printer.js"></script>
+  <script>
+    (function () {
+      const printBtn = document.getElementById('printBtn');
+      const feedBtn = document.getElementById('feedBtn');
+      const answersToggle = document.getElementById('answersToggle');
+      const darknessSelect = document.getElementById('darknessSelect');
+      const statusEl = document.getElementById('printStatus');
+      const progressEl = document.getElementById('printProgress');
+      const warnEl = document.getElementById('bleWarn');
+      const previewImg = document.getElementById('previewImg');
+
+      if (!navigator.bluetooth) {
+        warnEl.style.display = 'block';
+      }
+
+      answersToggle.addEventListener('change', () => {
+        previewImg.src = answersToggle.checked ? './today-answers.png' : './today.png';
+      });
+
+      function setBusy(busy) {
+        printBtn.disabled = busy;
+        feedBtn.disabled = busy;
+        document.querySelectorAll('.mini-print').forEach((b) => { b.disabled = busy; });
+      }
+
+      async function runPrint(imageUrl) {
+        setBusy(true);
+        progressEl.style.display = 'block';
+        progressEl.value = 0;
+        try {
+          await window.CatPrinter.printImageUrl(imageUrl, {
+            darkness: darknessSelect.value,
+            onStatus: (msg) => { statusEl.textContent = msg; },
+            onProgress: (sent, total) => {
+              progressEl.max = total;
+              progressEl.value = sent;
+            },
+          });
+        } catch (err) {
+          statusEl.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      printBtn.addEventListener('click', () => {
+        runPrint(answersToggle.checked ? './today-answers.png' : './today.png');
+      });
+
+      feedBtn.addEventListener('click', async () => {
+        setBusy(true);
+        try {
+          await window.CatPrinter.feedPaper(64, {
+            onStatus: (msg) => { statusEl.textContent = msg; },
+          });
+        } catch (err) {
+          statusEl.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+        } finally {
+          setBusy(false);
+        }
+      });
+
+      document.querySelectorAll('.mini-print').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const src = answersToggle.checked ? btn.dataset.ansSrc : btn.dataset.src;
+          runPrint(src);
+        });
+      });
+    })();
+  </script>
 </body>
 </html>
