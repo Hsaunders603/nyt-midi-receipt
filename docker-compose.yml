@@ -1,12 +1,9 @@
 services:
-  nyt-midi-receipt:
-    # Pulled from ghcr by default; `docker compose build` still works locally.
-    image: ${NYT_MIDI_RECEIPT_IMAGE:-ghcr.io/matttt/nytmidireceipt:latest}
+  nyt-midi-crossword:
     build: .
-    container_name: nyt-midi-receipt
+    container_name: nyt-midi-crossword
     restart: unless-stopped
     ports:
       - "6434:6434"
     environment:
-      PRINTER_HOST: 192.168.10.11
-      RECEIPT_WIDTH: 48
+      IMAGE_WIDTH: 576
