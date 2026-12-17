@@ -16,6 +16,7 @@ node -e '
   const puzzle = parse(require("./reference/sampleMidi.json"));
   if (!puzzle.clues.across.length) throw new Error("parse produced no clues");
   require("./src/renderGrid")(puzzle);
+  require("./src/renderCrossword")(puzzle, null, { answers: true });
   console.log(`smoke ok: ${puzzle.clues.across.length} across, ${puzzle.clues.down.length} down`);
 '
 
