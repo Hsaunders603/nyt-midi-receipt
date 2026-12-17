@@ -282,16 +282,21 @@
       return null;
     }
     try {
-      let devices;
-      try {
-        devices = await navigator.bluetooth.getDevices({
-          filters: [{ namePrefix: 'MX' }],
-          optionalServices: SERVICE_UUIDS,
-        });
-      } catch {
-        devices = await navigator.bluetooth.getDevices();
+      let devices = null;
+      const attempts = [
+        ['filters', { filters: [{ namePrefix: 'MX' }], optionalServices: SERVICE_UUIDS }],
+        ['acceptAll', { acceptAllDevices: true, optionalServices: SERVICE_UUIDS }],
+        ['empty', {}],
+      ];
+      for (const [label, opts] of attempts) {
+        try {
+          devices = await navigator.bluetooth.getDevices(opts);
+          log(`getDevices(${label}) ok: ${devices ? devices.length : 0}`);
+          break;
+        } catch (err) {
+          log(`getDevices(${label}) err: ${err && err.message ? err.message : err}`);
+        }
       }
-      log(`getDevices() returned ${devices ? devices.length : 0} device(s)`);
       if (!devices || !devices.length) return null;
       let savedId = preferredId || '';
       if (!savedId) {
@@ -493,23 +498,39 @@
   }
 
   async function loadImageToCanvas(imageUrl) {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    await new Promise((resolve, reject) => {
-      img.onload = resolve;
-      img.onerror = () => reject(new Error(`Failed to load ${imageUrl}`));
-      img.src = imageUrl;
-    });
+    let srcUrl = imageUrl;
+    let objectUrl = null;
+    if (typeof fetch === 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const res = await fetch(imageUrl, { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} loading ${imageUrl}`);
+      }
+      const blob = await res.blob();
+      objectUrl = URL.createObjectURL(blob);
+      srcUrl = objectUrl;
+    }
 
-    const targetHeight = Math.max(1, Math.round(img.naturalHeight * (PRINT_WIDTH / img.naturalWidth)));
-    const canvas = document.createElement('canvas');
-    canvas.width = PRINT_WIDTH;
-    canvas.height = targetHeight;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, PRINT_WIDTH, targetHeight);
-    ctx.drawImage(img, 0, 0, PRINT_WIDTH, targetHeight);
-    return ctx.getImageData(0, 0, PRINT_WIDTH, targetHeight);
+    try {
+      const img = new Image();
+      if (!objectUrl) img.crossOrigin = 'anonymous';
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = () => reject(new Error(`Failed to decode ${imageUrl}`));
+        img.src = srcUrl;
+      });
+
+      const targetHeight = Math.max(1, Math.round(img.naturalHeight * (PRINT_WIDTH / img.naturalWidth)));
+      const canvas = document.createElement('canvas');
+      canvas.width = PRINT_WIDTH;
+      canvas.height = targetHeight;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, PRINT_WIDTH, targetHeight);
+      ctx.drawImage(img, 0, 0, PRINT_WIDTH, targetHeight);
+      return ctx.getImageData(0, 0, PRINT_WIDTH, targetHeight);
+    } finally {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    }
   }
 
   async function sendStream(writeFn, buffer, { chunkSize = 48, delayMs = 15, onProgress } = {}) {
