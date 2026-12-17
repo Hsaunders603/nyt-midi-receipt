@@ -503,7 +503,7 @@
     if (typeof fetch === 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
       const res = await fetch(imageUrl, { cache: 'no-store' });
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status} loading ${imageUrl}`);
+        throw new Error(`HTTP ${res.status} loading ${res.url || imageUrl}`);
       }
       const blob = await res.blob();
       objectUrl = URL.createObjectURL(blob);
