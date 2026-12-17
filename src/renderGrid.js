@@ -38,12 +38,14 @@ const OVERLAY_INK = 0.22; // averaged coverage that counts as ink
 /**
  * @param {ReturnType<require('./parseNYT')>} puzzle
  * @param {Buffer} [overlay] PNG overlay art, as fetched from puzzle.overlayUrl
+ * @param {{ maxWidth?: number }} [options]
  * @returns {Buffer} PNG buffer
  */
-function renderGrid(puzzle, overlay) {
+function renderGrid(puzzle, overlay, { maxWidth = MAX_WIDTH } = {}) {
   const { width: cols, height: rows, cells } = puzzle;
 
-  const cell = Math.floor((MAX_WIDTH - LINE) / cols);
+  const cell = Math.floor((maxWidth - LINE) / cols);
+  const labelScale = cell >= 28 ? FONT_SCALE : 1;
   const imgW = cols * cell + LINE;
   const imgH = rows * cell + LINE;
 
@@ -75,9 +77,9 @@ function renderGrid(puzzle, overlay) {
 
   const drawLabel = (text, x, y) => {
     // White backing so labels stay readable on top of circles.
-    const pad = 2;
-    const w = text.length * 6 * FONT_SCALE - FONT_SCALE;
-    fillWhite(x - pad, y - pad, w + pad * 2, 7 * FONT_SCALE + pad * 2);
+    const pad = labelScale;
+    const w = text.length * 6 * labelScale - labelScale;
+    fillWhite(x - pad, y - pad, w + pad * 2, 7 * labelScale + pad * 2);
     let cursor = x;
     for (const ch of text) {
       const glyph = DIGITS[ch];
@@ -85,11 +87,11 @@ function renderGrid(puzzle, overlay) {
       for (let gy = 0; gy < 7; gy++) {
         for (let gx = 0; gx < 5; gx++) {
           if (glyph[gy][gx] === '1') {
-            fillRect(cursor + gx * FONT_SCALE, y + gy * FONT_SCALE, FONT_SCALE, FONT_SCALE);
+            fillRect(cursor + gx * labelScale, y + gy * labelScale, labelScale, labelScale);
           }
         }
       }
-      cursor += 6 * FONT_SCALE; // glyph width + 1px gap, scaled
+      cursor += 6 * labelScale; // glyph width + 1px gap, scaled
     }
   };
 
