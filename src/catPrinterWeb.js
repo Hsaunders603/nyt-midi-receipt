@@ -14,6 +14,7 @@
 
   const PRINT_WIDTH = 384;
   const BYTES_PER_ROW = PRINT_WIDTH / 8; // 48 bytes
+  const MIN_MXW_ROWS = 90; // MXW01 minimum job height (4320 bytes)
 
   const SERVICE_UUIDS = [
     '0000ae30-0000-1000-8000-00805f9b34fb',
@@ -151,7 +152,8 @@
   }
 
   function buildMxwPrintJob(rows, { intensity = MXW01_INTENSITY.normal, feedRows = 80 } = {}) {
-    const totalRows = rows.length + Math.max(0, feedRows);
+    const contentRows = rows.length + Math.max(0, feedRows);
+    const totalRows = Math.max(MIN_MXW_ROWS, contentRows);
     const raster = new Uint8Array(totalRows * BYTES_PER_ROW);
     for (let i = 0; i < rows.length; i++) {
       raster.set(rows[i], i * BYTES_PER_ROW);
@@ -443,27 +445,36 @@
     const dataWrite = conn.writeData || conn.writeCtrl;
     const dataChar = conn.dataChar || conn.writeChar;
     const mtuLimit = dataChar && dataChar.maxWriteWithoutResponseSize;
-    // Many iOS/Bluefy BLE connections default to 20-byte ATT payloads if MTU is unreported.
-    const chunkSize = reqChunk || (mtuLimit ? Math.min(48, mtuLimit) : 20);
-    const paceMs = delayMs !== undefined ? delayMs : chunkSize <= 20 ? 8 : 14;
+    // Match mxw01-thermal-printer: send 1 row (48 bytes) per BLE write unless MTU forces smaller.
+    const chunkSize = reqChunk || (mtuLimit && mtuLimit < BYTES_PER_ROW ? mtuLimit : BYTES_PER_ROW);
+    const paceMs = delayMs !== undefined ? delayMs : 15;
 
-    await conn.writeCtrl(job.statusPacket);
-    await conn.waitNotify(1000, MXW01_CMD.STATUS);
+    // Sequence from clementvp/mxw01-thermal-printer:
+    // 1. SetIntensity (0xA2) -> 2. RequestStatus (0xA1) -> 3. PrintRequest (0xA9) ->
+    // 4. Stream rows to AE03 -> 5. FlushData (0xAD) -> 6. Wait PrintComplete (0xAA).
     await conn.writeCtrl(job.intensityPacket);
-    await sleep(40);
+    await sleep(50);
+    await conn.writeCtrl(job.statusPacket);
+    await conn.waitNotify(2000, MXW01_CMD.STATUS);
     await conn.writeCtrl(job.startPacket);
-    const startAck = await conn.waitNotify(2000, MXW01_CMD.START_PRINT);
+    const startAck = await conn.waitNotify(3000, MXW01_CMD.START_PRINT);
     if (!startAck && onLog) {
       onLog('Warning: timed out waiting for 0xA9 start ack');
+    } else if (startAck && startAck.length > 6 && startAck[6] !== 0) {
+      throw new Error(`Print request rejected (code ${startAck[6]})`);
     }
 
     if (onLog) {
       onLog(`MXW01 streaming ${job.totalRows} rows (${job.raster.length} bytes, chunk=${chunkSize}, delay=${paceMs}ms)...`);
     }
     await sendStream(dataWrite, job.raster, { chunkSize, delayMs: paceMs, onProgress });
-    await sleep(60);
     await conn.writeCtrl(job.endPacket);
-    await conn.waitNotify(4000, 0xaa);
+    await sleep(50);
+    if (onLog) onLog('Flushed (0xAD), waiting for printer completion...');
+    const doneAck = await conn.waitNotify(20000, 0xaa);
+    if (!doneAck && onLog) {
+      onLog('Warning: timed out waiting for 0xAA completion');
+    }
   }
 
   async function printImageUrl(
@@ -505,14 +516,60 @@
     if (onLog) onLog('Done.');
   }
 
-  async function feedPaper(rows = 64, { protocol = 'auto', filterMx = false, onStatus, onLog } = {}) {
+  function buildTestRows() {
+    const rows = [];
+    for (let y = 0; y < 60; y++) {
+      const row = new Uint8Array(BYTES_PER_ROW);
+      if (y < 6 || y >= 54) {
+        row.fill(0xff);
+      } else {
+        row[0] = 0xff;
+        row[BYTES_PER_ROW - 1] = 0xff;
+        if (y >= 16 && y < 44) {
+          const pattern = Math.floor((y - 16) / 7) % 2 === 0 ? 0xf0 : 0x0f;
+          for (let x = 8; x < BYTES_PER_ROW - 8; x++) row[x] = pattern;
+        }
+      }
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  async function printTestStrip({
+    darkness = 'normal',
+    protocol = 'auto',
+    filterMx = false,
+    onStatus,
+    onProgress,
+    onLog,
+  } = {}) {
+    const conn = await connect(onStatus, onLog, { filterMx });
+    const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
+    const rows = buildTestRows();
+
+    if (onStatus) onStatus(`Printing test strip (${activeProto})...`);
+    if (activeProto === 'mxw01') {
+      const intensity = MXW01_INTENSITY[darkness] || MXW01_INTENSITY.normal;
+      const job = buildMxwPrintJob(rows, { intensity, feedRows: 60 });
+      await sendMxwJob(conn, job, { onProgress, onLog });
+    } else {
+      const energy = ENERGY_PRESETS[darkness] || ENERGY_PRESETS.normal;
+      const stream = concatPackets(buildPrintJob(rows, { energy, feedRows: 60 }));
+      await sendStream(conn.writeCtrl, stream, { chunkSize: 48, delayMs: 15, onProgress });
+    }
+
+    if (onStatus) onStatus('Test strip sent!');
+    if (onLog) onLog('Done.');
+  }
+
+  async function feedPaper(rows = 120, { protocol = 'auto', filterMx = false, onStatus, onLog } = {}) {
     const conn = await connect(onStatus, onLog, { filterMx });
     const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
 
     if (activeProto === 'mxw01') {
       const job = buildMxwPrintJob([], {
         intensity: MXW01_INTENSITY.normal,
-        feedRows: rows,
+        feedRows: Math.max(MIN_MXW_ROWS, rows),
       });
       await sendMxwJob(conn, job, { onLog });
     } else {
@@ -520,7 +577,7 @@
         makePacket(LEGACY_CMD.SET_SPEED, [0x19]),
         makePacket(LEGACY_CMD.FEED_PAPER, uint16LE(rows)),
       ]);
-      await sendStream(conn.writeCtrl, stream, { chunkSize: 20, delayMs: 10 });
+      await sendStream(conn.writeCtrl, stream, { chunkSize: 48, delayMs: 15 });
     }
 
     if (onStatus) onStatus('Paper fed.');
@@ -541,6 +598,7 @@
     concatPackets,
     connect,
     printImageUrl,
+    printTestStrip,
     feedPaper,
   };
 });

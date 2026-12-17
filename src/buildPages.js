@@ -152,6 +152,7 @@ function renderIndexHtml(todayMeta, archiveMap) {
   <div class="printer-box">
     <div class="printer-controls">
       <button type="button" id="printBtn" class="primary">Send to Printer</button>
+      <button type="button" id="testBtn">Test Strip</button>
       <button type="button" id="feedBtn">Feed Paper</button>
       <label><input type="checkbox" id="answersToggle"> Include answers</label>
       <label><input type="checkbox" id="filterMxToggle"> Filter MXW01</label>
@@ -192,6 +193,7 @@ ${listItems}
   <script>
     (function () {
       const printBtn = document.getElementById('printBtn');
+      const testBtn = document.getElementById('testBtn');
       const feedBtn = document.getElementById('feedBtn');
       const answersToggle = document.getElementById('answersToggle');
       const filterMxToggle = document.getElementById('filterMxToggle');
@@ -232,6 +234,7 @@ ${listItems}
 
       function setBusy(busy) {
         printBtn.disabled = busy;
+        testBtn.disabled = busy;
         feedBtn.disabled = busy;
         document.querySelectorAll('.mini-print').forEach((b) => { b.disabled = busy; });
       }
@@ -267,11 +270,38 @@ ${listItems}
         runPrint(answersToggle.checked ? './today-answers.png' : './today.png');
       });
 
+      testBtn.addEventListener('click', async () => {
+        setBusy(true);
+        logEl.textContent = '';
+        progressEl.style.display = 'block';
+        progressEl.value = 0;
+        try {
+          await window.CatPrinter.printTestStrip({
+            darkness: darknessSelect.value,
+            protocol: protocolSelect.value,
+            filterMx: filterMxToggle.checked,
+            onStatus: (msg) => { statusEl.textContent = msg; },
+            onLog: appendLog,
+            onProgress: (sent, total) => {
+              progressEl.max = total;
+              progressEl.value = sent;
+            },
+          });
+          refreshSavedPrinter();
+        } catch (err) {
+          const msg = err && err.message ? err.message : String(err);
+          statusEl.textContent = 'Error: ' + msg;
+          appendLog('ERROR: ' + msg);
+        } finally {
+          setBusy(false);
+        }
+      });
+
       feedBtn.addEventListener('click', async () => {
         setBusy(true);
         logEl.textContent = '';
         try {
-          await window.CatPrinter.feedPaper(64, {
+          await window.CatPrinter.feedPaper(120, {
             protocol: protocolSelect.value,
             filterMx: filterMxToggle.checked,
             onStatus: (msg) => { statusEl.textContent = msg; },
