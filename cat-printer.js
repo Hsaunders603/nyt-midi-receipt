@@ -47,6 +47,7 @@
     STATUS: 0xa1,
     SET_INTENSITY: 0xa2,
     START_PRINT: 0xa9,
+    PRINT_COMPLETE: 0xaa,
     END_PRINT: 0xad,
   };
 
@@ -275,23 +276,35 @@
     activeConnection = null;
   }
 
-  async function tryAutoConnect(log) {
+  async function tryAutoConnect(log, preferredId) {
     if (typeof navigator === 'undefined' || !navigator.bluetooth || typeof navigator.bluetooth.getDevices !== 'function') {
+      log('getDevices() not supported by this browser');
       return null;
     }
     try {
-      const devices = await navigator.bluetooth.getDevices();
-      if (!devices || !devices.length) return null;
-      let savedId = '';
+      let devices;
       try {
-        savedId = (typeof localStorage !== 'undefined' && localStorage.getItem('catprinter_last_id')) || '';
-      } catch {}
+        devices = await navigator.bluetooth.getDevices({
+          filters: [{ namePrefix: 'MX' }],
+          optionalServices: SERVICE_UUIDS,
+        });
+      } catch {
+        devices = await navigator.bluetooth.getDevices();
+      }
+      log(`getDevices() returned ${devices ? devices.length : 0} device(s)`);
+      if (!devices || !devices.length) return null;
+      let savedId = preferredId || '';
+      if (!savedId) {
+        try {
+          savedId = (typeof localStorage !== 'undefined' && localStorage.getItem('catprinter_last_id')) || '';
+        } catch {}
+      }
       const match =
         devices.find((d) => savedId && d.id === savedId) ||
         devices.find((d) => d.name && /^MX/i.test(d.name)) ||
         devices[0];
       if (!match) return null;
-      log(`Auto-connecting to remembered device: ${match.name || match.id}...`);
+      log(`Auto-connecting to: ${match.name || match.id}...`);
       const server = await match.gatt.connect();
       return { device: match, server };
     } catch (err) {
@@ -300,7 +313,7 @@
     }
   }
 
-  async function connect(onStatus, onLog, { filterMx = false, writeMode = 'auto', allowPicker = true } = {}) {
+  async function connect(onStatus, onLog, { filterMx = false, writeMode = 'auto', allowPicker = true, deviceId = '' } = {}) {
     const log = (msg) => {
       if (onLog) onLog(msg);
     };
@@ -317,7 +330,7 @@
     let device = null;
     let server = null;
 
-    const remembered = await tryAutoConnect(log);
+    const remembered = await tryAutoConnect(log, deviceId);
     if (remembered) {
       device = remembered.device;
       server = remembered.server;
@@ -391,6 +404,7 @@
       throw formatErr('getCharacteristic', err);
     }
 
+    let printCompletePacket = null;
     const notifyWaiters = [];
     const notifyChar = await findFirstCharacteristic(service, NOTIFY_CHAR_UUIDS);
     if (notifyChar && typeof notifyChar.startNotifications === 'function') {
@@ -399,6 +413,9 @@
           const val = ev.target && ev.target.value ? new Uint8Array(ev.target.value.buffer) : null;
           if (!val) return;
           log(`Notify: ${toHex(val.subarray(0, 16))}`);
+          if (val.length >= 3 && val[2] === MXW01_CMD.PRINT_COMPLETE) {
+            printCompletePacket = val;
+          }
           for (let i = notifyWaiters.length - 1; i >= 0; i--) {
             const waiter = notifyWaiters[i];
             if (waiter.cmd === null || (val.length >= 3 && val[2] === waiter.cmd)) {
@@ -414,8 +431,17 @@
       }
     }
 
-    const waitNotify = (timeoutMs, cmd = null) =>
-      new Promise((resolve) => {
+    const resetPrintComplete = () => {
+      printCompletePacket = null;
+    };
+
+    const hasPrintComplete = () => printCompletePacket !== null;
+
+    const waitNotify = (timeoutMs, cmd = null) => {
+      if (cmd === MXW01_CMD.PRINT_COMPLETE && printCompletePacket) {
+        return Promise.resolve(printCompletePacket);
+      }
+      return new Promise((resolve) => {
         let entry;
         const timer = setTimeout(() => {
           const idx = notifyWaiters.indexOf(entry);
@@ -431,6 +457,7 @@
         };
         notifyWaiters.push(entry);
       });
+    };
 
     device.addEventListener(
       'gattserverdisconnected',
@@ -450,6 +477,8 @@
       writeCtrl: createWriter(writeChar, log, 'auto'),
       writeData: dataChar ? createWriter(dataChar, log, writeMode) : null,
       waitNotify,
+      resetPrintComplete,
+      hasPrintComplete,
       detectedProtocol: dataChar ? 'mxw01' : 'legacy',
     };
     log(`Detected protocol: ${activeConnection.detectedProtocol}`);
@@ -498,27 +527,28 @@
     }
   }
 
-  function isIosWebBle() {
+  function isBluefy() {
     if (typeof navigator === 'undefined') return false;
-    return /iPhone|iPad|iPod|Bluefy/i.test(navigator.userAgent || '');
+    return /Bluefy/i.test(navigator.userAgent || '');
   }
 
   async function sendMxwJob(conn, job, { chunkSize: reqChunk, delayMs, onProgress, onLog } = {}) {
     const dataWrite = conn.writeData || conn.writeCtrl;
     const dataChar = conn.dataChar || conn.writeChar;
     const mtuLimit = dataChar && dataChar.maxWriteWithoutResponseSize;
-    // Bluefy on iOS often leaves maxWriteWithoutResponseSize undefined and drops >20B writes.
+    // Nuviu & Desktop Chrome handle 48-byte row chunks cleanly; Bluefy drops >20B writes.
     const autoChunk = mtuLimit
       ? Math.min(BYTES_PER_ROW, mtuLimit)
-      : isIosWebBle()
+      : isBluefy()
         ? 20
         : BYTES_PER_ROW;
     const chunkSize = reqChunk || autoChunk;
-    const paceMs = delayMs !== undefined ? delayMs : chunkSize <= 20 ? 10 : 15;
+    const paceMs = delayMs !== undefined ? delayMs : chunkSize <= 20 ? 5 : 15;
 
     // Sequence from clementvp/mxw01-thermal-printer:
     // 1. SetIntensity (0xA2) -> 2. RequestStatus (0xA1) -> 3. PrintRequest (0xA9) ->
     // 4. Stream rows to AE03 -> 5. FlushData (0xAD) -> 6. Wait PrintComplete (0xAA).
+    conn.resetPrintComplete();
     await conn.writeCtrl(job.intensityPacket);
     await sleep(50);
     await conn.writeCtrl(job.statusPacket);
@@ -539,9 +569,11 @@
     await conn.writeCtrl(job.endPacket);
     await sleep(50);
     if (onLog) onLog('Flushed (0xAD), waiting for printer completion...');
-    const doneAck = await conn.waitNotify(20000, 0xaa);
-    if (!doneAck && onLog) {
-      onLog('Warning: timed out waiting for 0xAA completion');
+    if (!conn.hasPrintComplete()) {
+      const doneAck = await conn.waitNotify(20000, MXW01_CMD.PRINT_COMPLETE);
+      if (!doneAck && onLog) {
+        onLog('Warning: timed out waiting for 0xAA completion');
+      }
     }
   }
 
@@ -553,6 +585,7 @@
       filterMx = false,
       writeMode = 'auto',
       allowPicker = true,
+      deviceId = '',
       feedRows = 120,
       chunkSize,
       delayMs,
@@ -561,7 +594,7 @@
       onLog,
     } = {}
   ) {
-    const conn = await connect(onStatus, onLog, { filterMx, writeMode, allowPicker });
+    const conn = await connect(onStatus, onLog, { filterMx, writeMode, allowPicker, deviceId });
     try {
       const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
 
