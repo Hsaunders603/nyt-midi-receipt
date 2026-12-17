@@ -154,6 +154,7 @@ function renderIndexHtml(todayMeta, archiveMap) {
       <button type="button" id="printBtn" class="primary">Send to Printer</button>
       <button type="button" id="feedBtn">Feed Paper</button>
       <label><input type="checkbox" id="answersToggle"> Include answers</label>
+      <label><input type="checkbox" id="filterMxToggle"> Filter MXW01</label>
       <label>Darkness
         <select id="darknessSelect">
           <option value="light">Light</option>
@@ -193,6 +194,7 @@ ${listItems}
       const printBtn = document.getElementById('printBtn');
       const feedBtn = document.getElementById('feedBtn');
       const answersToggle = document.getElementById('answersToggle');
+      const filterMxToggle = document.getElementById('filterMxToggle');
       const darknessSelect = document.getElementById('darknessSelect');
       const protocolSelect = document.getElementById('protocolSelect');
       const statusEl = document.getElementById('printStatus');
@@ -243,6 +245,7 @@ ${listItems}
           await window.CatPrinter.printImageUrl(imageUrl, {
             darkness: darknessSelect.value,
             protocol: protocolSelect.value,
+            filterMx: filterMxToggle.checked,
             onStatus: (msg) => { statusEl.textContent = msg; },
             onLog: appendLog,
             onProgress: (sent, total) => {
@@ -270,6 +273,7 @@ ${listItems}
         try {
           await window.CatPrinter.feedPaper(64, {
             protocol: protocolSelect.value,
+            filterMx: filterMxToggle.checked,
             onStatus: (msg) => { statusEl.textContent = msg; },
             onLog: appendLog,
           });
