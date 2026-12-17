@@ -191,6 +191,11 @@
     return new Error(`[${step}] ${detail}`);
   }
 
+  function shortUuid(uuid) {
+    if (!uuid) return 'none';
+    return uuid.length > 8 ? uuid.slice(4, 8) : uuid;
+  }
+
   function toHex(bytes) {
     return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(' ');
   }
@@ -252,7 +257,7 @@
 
   let activeConnection = null;
 
-  async function connect(onStatus, onLog) {
+  async function connect(onStatus, onLog, { filterMx = false } = {}) {
     const log = (msg) => {
       if (onLog) onLog(msg);
     };
@@ -270,12 +275,12 @@
 
     let device;
     try {
-      if (onStatus) onStatus('Select your C17 printer...');
-      log('requestDevice(acceptAllDevices: true)...');
-      device = await navigator.bluetooth.requestDevice({
-        acceptAllDevices: true,
-        optionalServices: SERVICE_UUIDS,
-      });
+      if (onStatus) onStatus('Select your MXW01 / C17 printer...');
+      const reqOpts = filterMx
+        ? { filters: [{ namePrefix: 'MX' }], optionalServices: SERVICE_UUIDS }
+        : { acceptAllDevices: true, optionalServices: SERVICE_UUIDS };
+      log(`requestDevice(${filterMx ? 'namePrefix: MX' : 'acceptAllDevices'})...`);
+      device = await navigator.bluetooth.requestDevice(reqOpts);
     } catch (err) {
       throw formatErr('requestDevice', err);
     }
@@ -310,7 +315,7 @@
       if (typeof service.getCharacteristics === 'function') {
         try {
           const allChars = await service.getCharacteristics();
-          log(`Service chars: ${allChars.map((c) => c.uuid.slice(4, 8)).join(', ')}`);
+          log(`Service chars: ${allChars.map((c) => shortUuid(c.uuid)).join(', ')}`);
         } catch {}
       }
       writeChar = await findFirstCharacteristic(service, WRITE_CHAR_UUIDS);
@@ -318,11 +323,7 @@
         throw new Error('Write characteristic (0xAE01) not found.');
       }
       dataChar = await findFirstCharacteristic(service, DATA_CHAR_UUIDS);
-      log(
-        `Ctrl char: ${writeChar.uuid.slice(4, 8)}, Data char: ${
-          dataChar ? dataChar.uuid.slice(4, 8) : 'none'
-        }`
-      );
+      log(`Ctrl char: ${shortUuid(writeChar.uuid)}, Data char: ${dataChar ? shortUuid(dataChar.uuid) : 'none'}`);
       if (dataChar && dataChar.maxWriteWithoutResponseSize) {
         log(`MTU write limit: ${dataChar.maxWriteWithoutResponseSize} bytes`);
       }
@@ -341,25 +342,37 @@
           const val = ev.target && ev.target.value ? new Uint8Array(ev.target.value.buffer) : null;
           if (!val) return;
           log(`Notify: ${toHex(val.subarray(0, 16))}`);
-          while (notifyWaiters.length) {
-            const resolve = notifyWaiters.shift();
-            resolve(val);
+          for (let i = notifyWaiters.length - 1; i >= 0; i--) {
+            const waiter = notifyWaiters[i];
+            if (waiter.cmd === null || (val.length >= 3 && val[2] === waiter.cmd)) {
+              notifyWaiters.splice(i, 1);
+              waiter.resolve(val);
+            }
           }
         });
         await notifyChar.startNotifications();
-        log(`Subscribed to notify ${notifyChar.uuid.slice(4, 8)}`);
+        log(`Subscribed to notify ${shortUuid(notifyChar.uuid)}`);
       } catch (err) {
         log(`Notify skipped (${err && err.message ? err.message : err})`);
       }
     }
 
-    const waitNotify = (timeoutMs) =>
+    const waitNotify = (timeoutMs, cmd = null) =>
       new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(null), timeoutMs);
-        notifyWaiters.push((val) => {
-          clearTimeout(timer);
-          resolve(val);
-        });
+        let entry;
+        const timer = setTimeout(() => {
+          const idx = notifyWaiters.indexOf(entry);
+          if (idx !== -1) notifyWaiters.splice(idx, 1);
+          resolve(null);
+        }, timeoutMs);
+        entry = {
+          cmd,
+          resolve: (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+        };
+        notifyWaiters.push(entry);
       });
 
     device.addEventListener(
@@ -426,26 +439,31 @@
     }
   }
 
-  async function sendMxwJob(conn, job, { delayMs = 15, onProgress, onLog } = {}) {
+  async function sendMxwJob(conn, job, { chunkSize: reqChunk, delayMs, onProgress, onLog } = {}) {
     const dataWrite = conn.writeData || conn.writeCtrl;
     const dataChar = conn.dataChar || conn.writeChar;
     const mtuLimit = dataChar && dataChar.maxWriteWithoutResponseSize;
-    const chunkSize = mtuLimit ? Math.min(48, mtuLimit) : 48;
+    // Many iOS/Bluefy BLE connections default to 20-byte ATT payloads if MTU is unreported.
+    const chunkSize = reqChunk || (mtuLimit ? Math.min(48, mtuLimit) : 20);
+    const paceMs = delayMs !== undefined ? delayMs : chunkSize <= 20 ? 8 : 14;
 
     await conn.writeCtrl(job.statusPacket);
-    await conn.waitNotify(150);
+    await conn.waitNotify(1000, MXW01_CMD.STATUS);
     await conn.writeCtrl(job.intensityPacket);
-    await sleep(30);
+    await sleep(40);
     await conn.writeCtrl(job.startPacket);
-    await conn.waitNotify(300);
+    const startAck = await conn.waitNotify(2000, MXW01_CMD.START_PRINT);
+    if (!startAck && onLog) {
+      onLog('Warning: timed out waiting for 0xA9 start ack');
+    }
 
     if (onLog) {
-      onLog(`MXW01 streaming ${job.totalRows} rows (${job.raster.length} bytes, chunk=${chunkSize})...`);
+      onLog(`MXW01 streaming ${job.totalRows} rows (${job.raster.length} bytes, chunk=${chunkSize}, delay=${paceMs}ms)...`);
     }
-    await sendStream(dataWrite, job.raster, { chunkSize, delayMs, onProgress });
-    await sleep(50);
+    await sendStream(dataWrite, job.raster, { chunkSize, delayMs: paceMs, onProgress });
+    await sleep(60);
     await conn.writeCtrl(job.endPacket);
-    await conn.waitNotify(500);
+    await conn.waitNotify(4000, 0xaa);
   }
 
   async function printImageUrl(
@@ -453,15 +471,16 @@
     {
       darkness = 'normal',
       protocol = 'auto',
+      filterMx = false,
       feedRows = 80,
-      chunkSize = 48,
-      delayMs = 15,
+      chunkSize,
+      delayMs,
       onStatus,
       onProgress,
       onLog,
     } = {}
   ) {
-    const conn = await connect(onStatus, onLog);
+    const conn = await connect(onStatus, onLog, { filterMx });
     const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
 
     if (onStatus) onStatus('Preparing image...');
@@ -472,20 +491,22 @@
     if (activeProto === 'mxw01') {
       const intensity = MXW01_INTENSITY[darkness] || MXW01_INTENSITY.normal;
       const job = buildMxwPrintJob(rows, { intensity, feedRows });
-      await sendMxwJob(conn, job, { delayMs, onProgress, onLog });
+      await sendMxwJob(conn, job, { chunkSize, delayMs, onProgress, onLog });
     } else {
       const energy = ENERGY_PRESETS[darkness] || ENERGY_PRESETS.normal;
       const stream = concatPackets(buildPrintJob(rows, { energy, feedRows }));
-      if (onLog) onLog(`Legacy streaming ${stream.length} bytes (${rows.length} lines)...`);
-      await sendStream(conn.writeCtrl, stream, { chunkSize, delayMs, onProgress });
+      const legacyChunk = chunkSize || 20;
+      const legacyDelay = delayMs !== undefined ? delayMs : 10;
+      if (onLog) onLog(`Legacy streaming ${stream.length} bytes (${rows.length} lines, chunk=${legacyChunk})...`);
+      await sendStream(conn.writeCtrl, stream, { chunkSize: legacyChunk, delayMs: legacyDelay, onProgress });
     }
 
     if (onStatus) onStatus('Print sent!');
     if (onLog) onLog('Done.');
   }
 
-  async function feedPaper(rows = 64, { protocol = 'auto', onStatus, onLog } = {}) {
-    const conn = await connect(onStatus, onLog);
+  async function feedPaper(rows = 64, { protocol = 'auto', filterMx = false, onStatus, onLog } = {}) {
+    const conn = await connect(onStatus, onLog, { filterMx });
     const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
 
     if (activeProto === 'mxw01') {
@@ -493,13 +514,13 @@
         intensity: MXW01_INTENSITY.normal,
         feedRows: rows,
       });
-      await sendMxwJob(conn, job, { delayMs: 12, onLog });
+      await sendMxwJob(conn, job, { onLog });
     } else {
       const stream = concatPackets([
         makePacket(LEGACY_CMD.SET_SPEED, [0x19]),
         makePacket(LEGACY_CMD.FEED_PAPER, uint16LE(rows)),
       ]);
-      await sendStream(conn.writeCtrl, stream, { chunkSize: 48, delayMs: 15 });
+      await sendStream(conn.writeCtrl, stream, { chunkSize: 20, delayMs: 10 });
     }
 
     if (onStatus) onStatus('Paper fed.');
