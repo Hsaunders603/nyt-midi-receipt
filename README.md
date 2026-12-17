@@ -1,105 +1,183 @@
-# NYT Midi → Receipt Printer
+# NYT Midi → Crossword Image
 
 Fetches the daily [NYT Midi crossword](https://www.nytimes.com/crosswords/game/midi)
-and prints it — grid image, clues, and all — to a network thermal receipt printer.
+and returns the full puzzle — header, notes, grid, clues, and optional answer key — as
+a single monochrome PNG image sized for thermal receipt printers.
 
-<img width="689" height="1140" alt="0FFD1D12-F7DF-4768-A9AC-1A5EEB28DE59_1_105_c" src="https://github.com/user-attachments/assets/f4c0980e-faa2-4b41-80f8-6961fd738f53" />
+Designed for Bluetooth-only thermal printers that print through a mobile app
+(Phomemo, PeriPage, Munbyn, Fun Print, etc.) and Apple Shortcuts / Siri.
 
+---
 
-https://github.com/user-attachments/assets/2f1d7a78-71fb-4a26-924f-f4fb30431f2a
+## Prerequisites
 
+- **Node.js 20+** (uses built-in `fetch` and RegExp `v` flag) **or Docker**
+- A device on your local network (or VPN/Tailscale) to run the server
+- *(For iOS + Bluetooth printing)* Apple **Shortcuts** app and your thermal printer's companion app
 
-## Quick start (prebuilt image)
+---
 
-A prebuilt image is published to GitHub Container Registry:
+## Installation & Setup
 
-```sh
-docker run -d --name nyt-midi-receipt \
-  -p 6434:6434 \
-  -e PRINTER_HOST=192.168.10.11 \
-  ghcr.io/matttt/nytmidireceipt:latest
-```
+### Option 1: Run with Node.js
 
-Set `PRINTER_HOST` to your printer's IP, then hit `http://localhost:6434/print`.
-See [Config](#config-env-vars) for the other env vars. 
+1. Install dependencies:
 
-Or, as an entry to your docker-compose.yml: 
+   ```sh
+   npm install
+   ```
 
-```
-services:
-  nyt-midi-receipt:
-    image: ghcr.io/matttt/nytmidireceipt:latest
-    container_name: nyt-midi-receipt
-    restart: unless-stopped
-    ports:
-      - "6434:6434"
-    environment:
-      PRINTER_HOST: 192.168.10.11
-      RECEIPT_WIDTH: 48
-```
+2. Start the server:
 
+   ```sh
+   npm start
+   ```
 
-Then:
+   By default, the server listens on port `6434` and renders images at `576`px wide:
 
-| Endpoint | What it does |
+   ```
+   NYT Midi crossword server on http://localhost:6434
+   Default image width: 576px
+   ```
+
+3. *(Optional)* Set a different port or default width (for example, `384`px for a 58mm printer):
+
+   **macOS / Linux:**
+   ```sh
+   IMAGE_WIDTH=384 PORT=6434 npm start
+   ```
+
+   **Windows PowerShell:**
+   ```powershell
+   $env:IMAGE_WIDTH="384"; $env:PORT="6434"; npm start
+   ```
+
+### Option 2: Run with Docker
+
+1. Build and start the container in the background:
+
+   ```sh
+   docker compose up -d --build
+   ```
+
+2. Edit [docker-compose.yml](docker-compose.yml) if you want to change `IMAGE_WIDTH` (e.g., `384` for 58mm paper) or the exposed port.
+
+3. Check logs or stop the server:
+
+   ```sh
+   docker compose logs -f
+   docker compose down
+   ```
+
+### Verify it works
+
+Open a browser on the same machine and visit:
+
+- `http://localhost:6434/crossword.png` — today's full crossword PNG
+- `http://localhost:6434/crossword.png?date=2026-07-16&answers=1` — specific date with answer key
+
+---
+
+## Usage & Endpoints
+
+| Endpoint | Description |
 | --- | --- |
-| `GET /print` | Print today's puzzle |
-| `GET /print?date=2026-07-16` | Print a specific day's puzzle |
-| `GET /print?answers=1` | Also print the answer key |
-| `GET /preview` | Text preview, no paper used |
-| `GET /grid.png` | Rendered grid image, for a browser sanity check |
+| `GET /crossword.png` | Full crossword PNG (header, notes, grid, clues) for today's puzzle |
+| `GET /print` | Alias for `/crossword.png` (keeps existing demo links working) |
+| `GET /grid.png` | Rendered crossword grid image only |
+| `GET /preview` | Plain-text preview of the puzzle and clues |
+| `GET /` | Plain-text list of available endpoints |
 
-## Deploy (Docker)
+### Query Parameters
 
-`docker compose up -d --build` builds and runs it locally.
+You can combine any of these on `/crossword.png` or `/print`:
 
-To publish and roll out to a server, [deploy-mateo-bee.sh](deploy-mateo-bee.sh)
-smoke-tests the parse/render path, pushes the image to ghcr, then pulls and
-restarts it over ssh:
-
-```sh
-./deploy-mateo-bee.sh
-```
-
-`IMAGE`, `DEPLOY_HOST`, `SERVICE` and `PORT` are all env-overridable.
-
-Note the `--platform linux/amd64` in that build: an image built on an ARM Mac
-without it will not run on an x86 host at all.
-
-Printer IP and paper width are set in [docker-compose.yml](docker-compose.yml)
-(`PRINTER_HOST` / `RECEIPT_WIDTH`).
-
-## Config (env vars)
-
-| Var | Default | |
+| Parameter | Example | Description |
 | --- | --- | --- |
-| `PRINTER_HOST` | `192.168.10.11` | Printer IP (raw TCP port 9100) |
-| `RECEIPT_WIDTH` | `48` | Characters per line (48 for 80mm paper) |
-| `PORT` | `6434` | HTTP server port |
+| `date` | `?date=2026-07-16` | Fetch a specific date (`YYYY-MM-DD`). Defaults to today's puzzle. |
+| `answers` | `?answers=1` | Append the answer key (`1A`, `1D`, …) at the bottom of the image. |
+| `width` | `?width=384` | Output width in pixels (clamped to `240`–`1200`; overrides `IMAGE_WIDTH`). Also supported on `/grid.png`. |
 
-## Layout
+### Choosing the right `width` for your thermal printer
+
+Rendering at your printer's exact dot width avoids blurry downscaling in the printer app:
+
+- **58mm Bluetooth thermal printers** (most pocket printers): use `384` (`?width=384` or `IMAGE_WIDTH=384`)
+- **80mm thermal printers**: use `576` (the default)
+
+---
+
+## Configuration (Environment Variables)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `IMAGE_WIDTH` | `576` | Default PNG width in pixels when `?width=` is not specified |
+| `PORT` | `6434` | HTTP port the server listens on |
+
+---
+
+## Setup with Siri (iOS Shortcuts)
+
+To trigger this from your iPhone, your phone needs to reach the computer running the server:
+- **Same Wi-Fi network:** Find your server's local IP (e.g., `192.168.1.50`) and use `http://192.168.1.50:6434/crossword.png` (don't use `localhost` on your iPhone, as `localhost` refers to the phone itself). Make sure your computer's firewall allows incoming TCP traffic on port `6434`.
+- **Away from home:** Put the server behind Tailscale or your preferred private VPN/reverse proxy and use that hostname/IP.
+
+### Shortcut A: Share directly to your Bluetooth printer app (Recommended)
+
+1. Open the **Shortcuts** app on your iPhone and tap **+** to create a new shortcut.
+2. Rename the shortcut to the phrase you want to say to Siri — for example, **`Print the midi`**.
+3. Add action **Get Contents of URL**:
+   - Set **URL** to `http://<your-server-ip>:6434/crossword.png`
+   - *(If using a 58mm printer)* Set **URL** to `http://<your-server-ip>:6434/crossword.png?width=384`
+   - *(Optional)* Add `&answers=1` if you want answers included.
+4. Add action **Share** (the input automatically connects to the image from **Get Contents of URL**).
+5. Run it once manually or say **"Hey Siri, print the midi"**, then pick your Bluetooth thermal printer app from the iOS Share Sheet.
+
+> **Tip:** If your printer app doesn't appear in the Share Sheet, replace step 4 with **Save to Photo Album** (to `Recents`) followed by **Open App** (selecting your printer app) so you can immediately pick the latest photo and print.
+
+### Shortcut B: Open in Safari (like a direct link)
+
+If you just want a link that displays the crossword image on screen:
+
+1. Create a shortcut named **`Show the midi`** (or any Siri phrase).
+2. Add action **Open URLs** with `http://<your-server-ip>:6434/crossword.png` (or `/print`).
+3. Say **"Hey Siri, show the midi"** to open the image in Safari, where you can view, save, or share it.
+
+---
+
+## Troubleshooting
+
+- **Siri says it can't connect / timed out:**
+  - Verify your iPhone is on the same Wi-Fi network as the server.
+  - Use your computer's LAN IP (not `localhost` or `127.0.0.1`).
+  - Allow port `6434` through your computer's firewall (e.g., Windows Defender Firewall inbound rule for TCP `6434`).
+  - Test `http://<your-server-ip>:6434/` in iPhone Safari first; you should see the plain-text endpoint list.
+- **Text looks slightly soft when printed:**
+  - Set `width` to match your printer's native dot width (`?width=384` for 58mm printers, `576` for 80mm).
+- **`Error: date must be YYYY-MM-DD` or `width must be a positive integer`:**
+  - Check your query string formatting (`?date=2026-07-16&width=384`).
+
+---
+
+## Project Layout & How It Works
 
 ```
-src/        the server and its pieces
-reference/  captured API payloads, for offline tinkering
+src/
+  app.js              HTTP server and request validation
+  fetchMidi.js        Fetches puzzle JSON and overlay art from NYT's v6 API
+  parseNYT.js         Parses puzzle cells, clues, notes, and overlay URL
+  formatPuzzle.js     Sanitizes emoji/accented text and wraps clue lines
+  font5x9.js          Monochrome 5x9 ASCII bitmap font
+  renderGrid.js       Renders the crossword grid + overlays as a PNG
+  renderCrossword.js  Composes header, notes, grid, clues, and answers into one PNG
+reference/
+  sampleMidi.json     Captured API payload for offline testing
 ```
 
-## How it works
+- [src/fetchMidi.js](src/fetchMidi.js) — grabs `midi.json` from NYT's v6 puzzle API using `x-games-auth-bypass: true` (no login or cookies required).
+- [src/parseNYT.js](src/parseNYT.js) — flattens the puzzle JSON into grid cells, clues, and notes.
+- [src/renderGrid.js](src/renderGrid.js) — renders the grid (shaded squares, circles, labels, and themed overlay art) via `pngjs`.
+- [src/renderCrossword.js](src/renderCrossword.js) — renders the complete crossword image using [src/font5x9.js](src/font5x9.js) and [src/formatPuzzle.js](src/formatPuzzle.js).
+- [src/app.js](src/app.js) — serves the PNGs and text preview over HTTP.
 
-- [src/fetchMidi.js](src/fetchMidi.js) — grabs `midi.json` from NYT's v6 puzzle API. The
-  `x-games-auth-bypass: true` header is all it needs; no login or cookies.
-- [src/parseNYT.js](src/parseNYT.js) — flattens the puzzle JSON into grid cells + labeled clues.
-- [src/renderGrid.js](src/renderGrid.js) — draws the grid as a PNG (pngjs, hand-rolled 5x7
-  digit font) sized for 80mm / 576-dot paper, with cells big enough to write in.
-- [src/app.js](src/app.js) — HTTP server; talks to the printer with
-  [node-thermal-printer](https://github.com/Klemen1337/node-thermal-printer).
-
-## How I set it up with siri: 
-In the "Shortcuts" apps I made this shortcut. The name of the shortcut is the phrase to say to siri, so for this example "hey siri, print the midi."
-<img width="603" height="1311" alt="Screenshot 2026-07-18 at 11 18 53 AM" src="https://github.com/user-attachments/assets/97ed0a15-5f03-4bb2-868b-e76a0dac0e23" />
-
-
-`reference/sampleMidi.json` is a captured API response for offline tinkering,
-and doubles as the fixture the deploy script's smoke test runs against.
-
-Shoutout to @anyu and their `nyt-mini-bot` - it helped a lot to have another working example (https://github.com/anyu/nyt-mini-bot)
+Shoutout to @anyu and their `nyt-mini-bot` (https://github.com/anyu/nyt-mini-bot).
