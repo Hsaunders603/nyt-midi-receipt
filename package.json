@@ -1,13 +1,12 @@
 {
   "name": "nyt-midi-receipt",
   "version": "1.0.0",
-  "description": "Prints the NYT Midi crossword to a network receipt printer",
+  "description": "Renders the NYT Midi crossword as a printable thermal-receipt PNG image",
   "main": "src/app.js",
   "scripts": {
     "start": "node src/app.js"
   },
   "dependencies": {
-    "node-thermal-printer": "^4.6.0",
     "pngjs": "^7.0.0",
     "unicode-emoji-json": "^0.9.0"
   }
