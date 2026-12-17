@@ -161,6 +161,13 @@ function renderIndexHtml(todayMeta, archiveMap) {
           <option value="dark">Dark</option>
         </select>
       </label>
+      <label>Protocol
+        <select id="protocolSelect">
+          <option value="auto" selected>Auto</option>
+          <option value="mxw01">C17 / MXW01</option>
+          <option value="legacy">Legacy Cat</option>
+        </select>
+      </label>
     </div>
     <progress id="printProgress" value="0" max="1"></progress>
     <div id="printStatus" class="status">Ready for C17 / Cat Printer BLE.</div>
@@ -187,6 +194,7 @@ ${listItems}
       const feedBtn = document.getElementById('feedBtn');
       const answersToggle = document.getElementById('answersToggle');
       const darknessSelect = document.getElementById('darknessSelect');
+      const protocolSelect = document.getElementById('protocolSelect');
       const statusEl = document.getElementById('printStatus');
       const savedEl = document.getElementById('savedPrinter');
       const logEl = document.getElementById('bleLog');
@@ -234,6 +242,7 @@ ${listItems}
         try {
           await window.CatPrinter.printImageUrl(imageUrl, {
             darkness: darknessSelect.value,
+            protocol: protocolSelect.value,
             onStatus: (msg) => { statusEl.textContent = msg; },
             onLog: appendLog,
             onProgress: (sent, total) => {
@@ -260,6 +269,7 @@ ${listItems}
         logEl.textContent = '';
         try {
           await window.CatPrinter.feedPaper(64, {
+            protocol: protocolSelect.value,
             onStatus: (msg) => { statusEl.textContent = msg; },
             onLog: appendLog,
           });
