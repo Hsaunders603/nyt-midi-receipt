@@ -254,6 +254,7 @@
       service = await findService(server, log);
       log(`Using service ${service.uuid}`);
     } catch (err) {
+      try { device.gatt.disconnect(); } catch {}
       throw formatErr('getPrimaryService', err);
     }
 
@@ -272,6 +273,7 @@
       }
       log(`Using write char ${writeChar.uuid}`);
     } catch (err) {
+      try { device.gatt.disconnect(); } catch {}
       throw formatErr('getCharacteristic', err);
     }
 
@@ -296,6 +298,12 @@
     );
 
     activeConnection = { device, server, writeChar, write: createWriter(writeChar, log) };
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('catprinter_last_id', device.id || '');
+        localStorage.setItem('catprinter_last_name', device.name || '');
+      }
+    } catch {}
     return activeConnection;
   }
 
