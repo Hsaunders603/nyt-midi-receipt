@@ -62,7 +62,7 @@
   const MXW01_INTENSITY = {
     light: 0x3a,
     normal: 0x5d,
-    dark: 0x80,
+    dark: 0x90,
   };
 
   // Standard CRC-8 (polynomial 0x07, init 0x00) computed over packet payload bytes.
@@ -233,8 +233,13 @@
     throw new Error('Could not find Cat Printer BLE service (0xAE30).');
   }
 
-  function createWriter(char, log) {
-    let mode = typeof char.writeValueWithoutResponse === 'function' ? 'noresp' : 'write';
+  function createWriter(char, log, writeMode = 'auto') {
+    let mode =
+      writeMode === 'withresp'
+        ? 'withresp'
+        : typeof char.writeValueWithoutResponse === 'function'
+          ? 'noresp'
+          : 'write';
     return async (chunk) => {
       if (mode === 'noresp') {
         try {
@@ -270,7 +275,7 @@
     activeConnection = null;
   }
 
-  async function connect(onStatus, onLog, { filterMx = false } = {}) {
+  async function connect(onStatus, onLog, { filterMx = false, writeMode = 'auto' } = {}) {
     const log = (msg) => {
       if (onLog) onLog(msg);
     };
@@ -335,6 +340,10 @@
       }
       dataChar = await findFirstCharacteristic(service, DATA_CHAR_UUIDS);
       log(`Ctrl char: ${shortUuid(writeChar.uuid)}, Data char: ${dataChar ? shortUuid(dataChar.uuid) : 'none'}`);
+      if (dataChar && dataChar.properties) {
+        const p = dataChar.properties;
+        log(`Data props: write=${!!p.write}, noResp=${!!p.writeWithoutResponse}`);
+      }
       if (dataChar && dataChar.maxWriteWithoutResponseSize) {
         log(`MTU write limit: ${dataChar.maxWriteWithoutResponseSize} bytes`);
       }
@@ -401,8 +410,8 @@
       server,
       writeChar,
       dataChar,
-      writeCtrl: createWriter(writeChar, log),
-      writeData: dataChar ? createWriter(dataChar, log) : null,
+      writeCtrl: createWriter(writeChar, log, 'auto'),
+      writeData: dataChar ? createWriter(dataChar, log, writeMode) : null,
       waitNotify,
       detectedProtocol: dataChar ? 'mxw01' : 'legacy',
     };
@@ -441,7 +450,9 @@
     for (let offset = 0; offset < buffer.length; offset += chunkSize) {
       const end = Math.min(buffer.length, offset + chunkSize);
       try {
-        await writeFn(buffer.subarray(offset, end));
+        // Use .slice() (fresh ArrayBuffer, byteOffset=0) so WebBLE bridges like Bluefy
+        // don't read the full underlying buffer instead of the chunk view.
+        await writeFn(buffer.slice(offset, end));
       } catch (err) {
         throw formatErr(`write@${offset}`, err);
       }
@@ -450,13 +461,23 @@
     }
   }
 
+  function isIosWebBle() {
+    if (typeof navigator === 'undefined') return false;
+    return /iPhone|iPad|iPod|Bluefy/i.test(navigator.userAgent || '');
+  }
+
   async function sendMxwJob(conn, job, { chunkSize: reqChunk, delayMs, onProgress, onLog } = {}) {
     const dataWrite = conn.writeData || conn.writeCtrl;
     const dataChar = conn.dataChar || conn.writeChar;
     const mtuLimit = dataChar && dataChar.maxWriteWithoutResponseSize;
-    // Match mxw01-thermal-printer: send 1 row (48 bytes) per BLE write unless MTU forces smaller.
-    const chunkSize = reqChunk || (mtuLimit && mtuLimit < BYTES_PER_ROW ? mtuLimit : BYTES_PER_ROW);
-    const paceMs = delayMs !== undefined ? delayMs : 15;
+    // Bluefy on iOS often leaves maxWriteWithoutResponseSize undefined and drops >20B writes.
+    const autoChunk = mtuLimit
+      ? Math.min(BYTES_PER_ROW, mtuLimit)
+      : isIosWebBle()
+        ? 20
+        : BYTES_PER_ROW;
+    const chunkSize = reqChunk || autoChunk;
+    const paceMs = delayMs !== undefined ? delayMs : chunkSize <= 20 ? 10 : 15;
 
     // Sequence from clementvp/mxw01-thermal-printer:
     // 1. SetIntensity (0xA2) -> 2. RequestStatus (0xA1) -> 3. PrintRequest (0xA9) ->
@@ -493,6 +514,7 @@
       darkness = 'normal',
       protocol = 'auto',
       filterMx = false,
+      writeMode = 'auto',
       feedRows = 120,
       chunkSize,
       delayMs,
@@ -501,7 +523,7 @@
       onLog,
     } = {}
   ) {
-    const conn = await connect(onStatus, onLog, { filterMx });
+    const conn = await connect(onStatus, onLog, { filterMx, writeMode });
     try {
       const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
 
@@ -553,11 +575,14 @@
     darkness = 'normal',
     protocol = 'auto',
     filterMx = false,
+    writeMode = 'auto',
+    chunkSize,
+    delayMs,
     onStatus,
     onProgress,
     onLog,
   } = {}) {
-    const conn = await connect(onStatus, onLog, { filterMx });
+    const conn = await connect(onStatus, onLog, { filterMx, writeMode });
     try {
       const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
       const rows = buildTestRows();
@@ -566,11 +591,11 @@
       if (activeProto === 'mxw01') {
         const intensity = MXW01_INTENSITY[darkness] || MXW01_INTENSITY.normal;
         const job = buildMxwPrintJob(rows, { intensity, feedRows: 140 });
-        await sendMxwJob(conn, job, { onProgress, onLog });
+        await sendMxwJob(conn, job, { chunkSize, delayMs, onProgress, onLog });
       } else {
         const energy = ENERGY_PRESETS[darkness] || ENERGY_PRESETS.normal;
         const stream = concatPackets(buildPrintJob(rows, { energy, feedRows: 140 }));
-        await sendStream(conn.writeCtrl, stream, { chunkSize: 48, delayMs: 15, onProgress });
+        await sendStream(conn.writeCtrl, stream, { chunkSize: chunkSize || 20, delayMs: delayMs || 10, onProgress });
       }
 
       if (onStatus) onStatus('Test strip sent!');
@@ -580,8 +605,8 @@
     }
   }
 
-  async function feedPaper(rows = 120, { protocol = 'auto', filterMx = false, onStatus, onLog } = {}) {
-    const conn = await connect(onStatus, onLog, { filterMx });
+  async function feedPaper(rows = 120, { protocol = 'auto', filterMx = false, writeMode = 'auto', chunkSize, onStatus, onLog } = {}) {
+    const conn = await connect(onStatus, onLog, { filterMx, writeMode });
     try {
       const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
 
@@ -590,7 +615,7 @@
           intensity: MXW01_INTENSITY.normal,
           feedRows: Math.max(MIN_MXW_ROWS, rows),
         });
-        await sendMxwJob(conn, job, { onLog });
+        await sendMxwJob(conn, job, { chunkSize, onLog });
       } else {
         const stream = concatPackets([
           makePacket(LEGACY_CMD.SET_SPEED, [0x19]),

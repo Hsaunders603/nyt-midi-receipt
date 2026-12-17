@@ -170,6 +170,19 @@ function renderIndexHtml(todayMeta, archiveMap) {
           <option value="legacy">Legacy Cat</option>
         </select>
       </label>
+      <label>Chunk
+        <select id="chunkSelect">
+          <option value="0" selected>Auto</option>
+          <option value="20">20 B</option>
+          <option value="48">48 B</option>
+        </select>
+      </label>
+      <label>Write
+        <select id="writeSelect">
+          <option value="auto" selected>noResp</option>
+          <option value="withresp">withResp</option>
+        </select>
+      </label>
     </div>
     <progress id="printProgress" value="0" max="1"></progress>
     <div id="printStatus" class="status">Ready for C17 / Cat Printer BLE.</div>
@@ -199,6 +212,8 @@ ${listItems}
       const filterMxToggle = document.getElementById('filterMxToggle');
       const darknessSelect = document.getElementById('darknessSelect');
       const protocolSelect = document.getElementById('protocolSelect');
+      const chunkSelect = document.getElementById('chunkSelect');
+      const writeSelect = document.getElementById('writeSelect');
       const statusEl = document.getElementById('printStatus');
       const savedEl = document.getElementById('savedPrinter');
       const logEl = document.getElementById('bleLog');
@@ -249,6 +264,8 @@ ${listItems}
             darkness: darknessSelect.value,
             protocol: protocolSelect.value,
             filterMx: filterMxToggle.checked,
+            chunkSize: parseInt(chunkSelect.value, 10) || undefined,
+            writeMode: writeSelect.value,
             onStatus: (msg) => { statusEl.textContent = msg; },
             onLog: appendLog,
             onProgress: (sent, total) => {
@@ -280,6 +297,8 @@ ${listItems}
             darkness: darknessSelect.value,
             protocol: protocolSelect.value,
             filterMx: filterMxToggle.checked,
+            chunkSize: parseInt(chunkSelect.value, 10) || undefined,
+            writeMode: writeSelect.value,
             onStatus: (msg) => { statusEl.textContent = msg; },
             onLog: appendLog,
             onProgress: (sent, total) => {
@@ -304,6 +323,8 @@ ${listItems}
           await window.CatPrinter.feedPaper(120, {
             protocol: protocolSelect.value,
             filterMx: filterMxToggle.checked,
+            chunkSize: parseInt(chunkSelect.value, 10) || undefined,
+            writeMode: writeSelect.value,
             onStatus: (msg) => { statusEl.textContent = msg; },
             onLog: appendLog,
           });
