@@ -1,6 +1,7 @@
-// Browser Web Bluetooth driver for Cat Printer / Fun Print / iPrint BLE mini
-// thermal printers (e.g. C17, GB01/02/03, GT01, MX06).
-// Works in Chrome/Edge (Desktop & Android) and Bluefy (iOS) over HTTPS.
+// Browser Web Bluetooth driver for mini thermal printers:
+//   - MXW01 / C17 / V5X ("Fun Print") protocol: 0x22 0x21 commands on 0xAE01 + raw raster on 0xAE03
+//   - Legacy Cat Printer (GB01/02/03, GT01) protocol: 0x51 0x78 packets on 0xAE01
+// Works in Bluefy (iOS) and Chrome/Edge (Desktop & Android) over HTTPS.
 
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -25,12 +26,13 @@
     '0000ae03-0000-1000-8000-00805f9b34fb',
     '0000ff02-0000-1000-8000-00805f9b34fb',
   ];
+  const DATA_CHAR_UUIDS = ['0000ae03-0000-1000-8000-00805f9b34fb'];
   const NOTIFY_CHAR_UUIDS = [
     '0000ae02-0000-1000-8000-00805f9b34fb',
     '0000ff01-0000-1000-8000-00805f9b34fb',
   ];
 
-  const CMD = {
+  const LEGACY_CMD = {
     FEED_PAPER: 0xa1,
     DRAW_BITMAP: 0xa2,
     SET_QUALITY: 0xa4,
@@ -40,6 +42,13 @@
     DRAWING_MODE: 0xbe,
   };
 
+  const MXW01_CMD = {
+    STATUS: 0xa1,
+    SET_INTENSITY: 0xa2,
+    START_PRINT: 0xa9,
+    END_PRINT: 0xad,
+  };
+
   const LATTICE_START = [0xaa, 0x55, 0x17, 0x38, 0x44, 0x5f, 0x5f, 0x5f, 0x44, 0x38, 0x2c];
   const LATTICE_END = [0xaa, 0x55, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17];
 
@@ -47,6 +56,12 @@
     light: 0x3000,
     normal: 0x5000,
     dark: 0x7000,
+  };
+
+  const MXW01_INTENSITY = {
+    light: 0x3a,
+    normal: 0x5d,
+    dark: 0x80,
   };
 
   // Standard CRC-8 (polynomial 0x07, init 0x00) computed over packet payload bytes.
@@ -61,11 +76,11 @@
     return crc;
   }
 
-  function makePacket(cmd, payload) {
+  function makeFramedPacket(header0, header1, cmd, payload) {
     const len = payload.length;
     const pkt = new Uint8Array(8 + len);
-    pkt[0] = 0x51;
-    pkt[1] = 0x78;
+    pkt[0] = header0;
+    pkt[1] = header1;
     pkt[2] = cmd & 0xff;
     pkt[3] = 0x00;
     pkt[4] = len & 0xff;
@@ -74,6 +89,14 @@
     pkt[6 + len] = crc8(payload);
     pkt[7 + len] = 0xff;
     return pkt;
+  }
+
+  function makePacket(cmd, payload) {
+    return makeFramedPacket(0x51, 0x78, cmd, payload);
+  }
+
+  function makeMxwPacket(cmd, payload) {
+    return makeFramedPacket(0x22, 0x21, cmd, payload);
   }
 
   function uint16LE(value) {
@@ -93,7 +116,6 @@
       for (let x = 0; x < width; x++) {
         const idx = rowOffset + x * 4;
         const a = data[idx + 3] / 255;
-        // Composite over white before thresholding.
         const r = data[idx] * a + 255 * (1 - a);
         const g = data[idx + 1] * a + 255 * (1 - a);
         const b = data[idx + 2] * a + 255 * (1 - a);
@@ -109,23 +131,40 @@
 
   function buildPrintJob(rows, { energy = ENERGY_PRESETS.normal, feedRows = 80, speed = 0x19 } = {}) {
     const packets = [
-      makePacket(CMD.SET_QUALITY, [0x33]),
-      makePacket(CMD.SET_ENERGY, uint16LE(energy)),
-      makePacket(CMD.DRAWING_MODE, [0x00]),
-      makePacket(CMD.LATTICE, LATTICE_START),
-      makePacket(CMD.SET_SPEED, [speed & 0xff]),
+      makePacket(LEGACY_CMD.SET_QUALITY, [0x33]),
+      makePacket(LEGACY_CMD.SET_ENERGY, uint16LE(energy)),
+      makePacket(LEGACY_CMD.DRAWING_MODE, [0x00]),
+      makePacket(LEGACY_CMD.LATTICE, LATTICE_START),
+      makePacket(LEGACY_CMD.SET_SPEED, [speed & 0xff]),
     ];
 
     for (let i = 0; i < rows.length; i++) {
-      packets.push(makePacket(CMD.DRAW_BITMAP, rows[i]));
+      packets.push(makePacket(LEGACY_CMD.DRAW_BITMAP, rows[i]));
     }
 
     if (feedRows > 0) {
-      packets.push(makePacket(CMD.SET_SPEED, [0x19]));
-      packets.push(makePacket(CMD.FEED_PAPER, uint16LE(feedRows)));
+      packets.push(makePacket(LEGACY_CMD.SET_SPEED, [0x19]));
+      packets.push(makePacket(LEGACY_CMD.FEED_PAPER, uint16LE(feedRows)));
     }
-    packets.push(makePacket(CMD.LATTICE, LATTICE_END));
+    packets.push(makePacket(LEGACY_CMD.LATTICE, LATTICE_END));
     return packets;
+  }
+
+  function buildMxwPrintJob(rows, { intensity = MXW01_INTENSITY.normal, feedRows = 80 } = {}) {
+    const totalRows = rows.length + Math.max(0, feedRows);
+    const raster = new Uint8Array(totalRows * BYTES_PER_ROW);
+    for (let i = 0; i < rows.length; i++) {
+      raster.set(rows[i], i * BYTES_PER_ROW);
+    }
+
+    return {
+      statusPacket: makeMxwPacket(MXW01_CMD.STATUS, [0x00]),
+      intensityPacket: makeMxwPacket(MXW01_CMD.SET_INTENSITY, [intensity & 0xff]),
+      startPacket: makeMxwPacket(MXW01_CMD.START_PRINT, [...uint16LE(totalRows), 0x30, 0x00]),
+      raster,
+      endPacket: makeMxwPacket(MXW01_CMD.END_PRINT, [0x00]),
+      totalRows,
+    };
   }
 
   function concatPackets(packets) {
@@ -152,12 +191,16 @@
     return new Error(`[${step}] ${detail}`);
   }
 
+  function toHex(bytes) {
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(' ');
+  }
+
   async function findFirstCharacteristic(service, uuids) {
     for (const uuid of uuids) {
       try {
         return await service.getCharacteristic(uuid);
       } catch {
-        // try next UUID format
+        // try next UUID
       }
     }
     return null;
@@ -254,38 +297,70 @@
       service = await findService(server, log);
       log(`Using service ${service.uuid}`);
     } catch (err) {
-      try { device.gatt.disconnect(); } catch {}
+      try {
+        device.gatt.disconnect();
+      } catch {}
       throw formatErr('getPrimaryService', err);
     }
 
     let writeChar;
+    let dataChar = null;
     try {
-      log('getCharacteristic()...');
+      log('getCharacteristics()...');
+      if (typeof service.getCharacteristics === 'function') {
+        try {
+          const allChars = await service.getCharacteristics();
+          log(`Service chars: ${allChars.map((c) => c.uuid.slice(4, 8)).join(', ')}`);
+        } catch {}
+      }
       writeChar = await findFirstCharacteristic(service, WRITE_CHAR_UUIDS);
       if (!writeChar) {
-        if (typeof service.getCharacteristics === 'function') {
-          try {
-            const chars = await service.getCharacteristics();
-            log(`Available chars: ${chars.map((c) => c.uuid).join(', ')}`);
-          } catch {}
-        }
         throw new Error('Write characteristic (0xAE01) not found.');
       }
-      log(`Using write char ${writeChar.uuid}`);
+      dataChar = await findFirstCharacteristic(service, DATA_CHAR_UUIDS);
+      log(
+        `Ctrl char: ${writeChar.uuid.slice(4, 8)}, Data char: ${
+          dataChar ? dataChar.uuid.slice(4, 8) : 'none'
+        }`
+      );
+      if (dataChar && dataChar.maxWriteWithoutResponseSize) {
+        log(`MTU write limit: ${dataChar.maxWriteWithoutResponseSize} bytes`);
+      }
     } catch (err) {
-      try { device.gatt.disconnect(); } catch {}
+      try {
+        device.gatt.disconnect();
+      } catch {}
       throw formatErr('getCharacteristic', err);
     }
 
+    const notifyWaiters = [];
     const notifyChar = await findFirstCharacteristic(service, NOTIFY_CHAR_UUIDS);
     if (notifyChar && typeof notifyChar.startNotifications === 'function') {
       try {
+        notifyChar.addEventListener('characteristicvaluechanged', (ev) => {
+          const val = ev.target && ev.target.value ? new Uint8Array(ev.target.value.buffer) : null;
+          if (!val) return;
+          log(`Notify: ${toHex(val.subarray(0, 16))}`);
+          while (notifyWaiters.length) {
+            const resolve = notifyWaiters.shift();
+            resolve(val);
+          }
+        });
         await notifyChar.startNotifications();
-        log(`Subscribed to notify char ${notifyChar.uuid}`);
+        log(`Subscribed to notify ${notifyChar.uuid.slice(4, 8)}`);
       } catch (err) {
         log(`Notify skipped (${err && err.message ? err.message : err})`);
       }
     }
+
+    const waitNotify = (timeoutMs) =>
+      new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), timeoutMs);
+        notifyWaiters.push((val) => {
+          clearTimeout(timer);
+          resolve(val);
+        });
+      });
 
     device.addEventListener(
       'gattserverdisconnected',
@@ -297,7 +372,18 @@
       { once: true }
     );
 
-    activeConnection = { device, server, writeChar, write: createWriter(writeChar, log) };
+    activeConnection = {
+      device,
+      server,
+      writeChar,
+      dataChar,
+      writeCtrl: createWriter(writeChar, log),
+      writeData: dataChar ? createWriter(dataChar, log) : null,
+      waitNotify,
+      detectedProtocol: dataChar ? 'mxw01' : 'legacy',
+    };
+    log(`Detected protocol: ${activeConnection.detectedProtocol}`);
+
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('catprinter_last_id', device.id || '');
@@ -327,7 +413,7 @@
     return ctx.getImageData(0, 0, PRINT_WIDTH, targetHeight);
   }
 
-  async function sendStream(writeFn, buffer, { chunkSize = 100, delayMs = 18, onProgress } = {}) {
+  async function sendStream(writeFn, buffer, { chunkSize = 48, delayMs = 15, onProgress } = {}) {
     for (let offset = 0; offset < buffer.length; offset += chunkSize) {
       const end = Math.min(buffer.length, offset + chunkSize);
       try {
@@ -340,31 +426,82 @@
     }
   }
 
+  async function sendMxwJob(conn, job, { delayMs = 15, onProgress, onLog } = {}) {
+    const dataWrite = conn.writeData || conn.writeCtrl;
+    const dataChar = conn.dataChar || conn.writeChar;
+    const mtuLimit = dataChar && dataChar.maxWriteWithoutResponseSize;
+    const chunkSize = mtuLimit ? Math.min(48, mtuLimit) : 48;
+
+    await conn.writeCtrl(job.statusPacket);
+    await conn.waitNotify(150);
+    await conn.writeCtrl(job.intensityPacket);
+    await sleep(30);
+    await conn.writeCtrl(job.startPacket);
+    await conn.waitNotify(300);
+
+    if (onLog) {
+      onLog(`MXW01 streaming ${job.totalRows} rows (${job.raster.length} bytes, chunk=${chunkSize})...`);
+    }
+    await sendStream(dataWrite, job.raster, { chunkSize, delayMs, onProgress });
+    await sleep(50);
+    await conn.writeCtrl(job.endPacket);
+    await conn.waitNotify(500);
+  }
+
   async function printImageUrl(
     imageUrl,
-    { darkness = 'normal', feedRows = 80, chunkSize = 100, delayMs = 18, onStatus, onProgress, onLog } = {}
+    {
+      darkness = 'normal',
+      protocol = 'auto',
+      feedRows = 80,
+      chunkSize = 48,
+      delayMs = 15,
+      onStatus,
+      onProgress,
+      onLog,
+    } = {}
   ) {
     const conn = await connect(onStatus, onLog);
+    const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
+
     if (onStatus) onStatus('Preparing image...');
     const imageData = await loadImageToCanvas(imageUrl);
     const rows = encodeImageData(imageData);
-    const energy = ENERGY_PRESETS[darkness] || ENERGY_PRESETS.normal;
-    const stream = concatPackets(buildPrintJob(rows, { energy, feedRows }));
 
-    if (onStatus) onStatus(`Printing ${rows.length} lines...`);
-    if (onLog) onLog(`Streaming ${stream.length} bytes (${rows.length} lines)...`);
-    await sendStream(conn.write, stream, { chunkSize, delayMs, onProgress });
+    if (onStatus) onStatus(`Printing ${rows.length} lines (${activeProto})...`);
+    if (activeProto === 'mxw01') {
+      const intensity = MXW01_INTENSITY[darkness] || MXW01_INTENSITY.normal;
+      const job = buildMxwPrintJob(rows, { intensity, feedRows });
+      await sendMxwJob(conn, job, { delayMs, onProgress, onLog });
+    } else {
+      const energy = ENERGY_PRESETS[darkness] || ENERGY_PRESETS.normal;
+      const stream = concatPackets(buildPrintJob(rows, { energy, feedRows }));
+      if (onLog) onLog(`Legacy streaming ${stream.length} bytes (${rows.length} lines)...`);
+      await sendStream(conn.writeCtrl, stream, { chunkSize, delayMs, onProgress });
+    }
+
     if (onStatus) onStatus('Print sent!');
     if (onLog) onLog('Done.');
   }
 
-  async function feedPaper(rows = 64, { onStatus, onLog } = {}) {
+  async function feedPaper(rows = 64, { protocol = 'auto', onStatus, onLog } = {}) {
     const conn = await connect(onStatus, onLog);
-    const stream = concatPackets([
-      makePacket(CMD.SET_SPEED, [0x19]),
-      makePacket(CMD.FEED_PAPER, uint16LE(rows)),
-    ]);
-    await sendStream(conn.write, stream, { chunkSize: 100, delayMs: 18 });
+    const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
+
+    if (activeProto === 'mxw01') {
+      const job = buildMxwPrintJob([], {
+        intensity: MXW01_INTENSITY.normal,
+        feedRows: rows,
+      });
+      await sendMxwJob(conn, job, { delayMs: 12, onLog });
+    } else {
+      const stream = concatPackets([
+        makePacket(LEGACY_CMD.SET_SPEED, [0x19]),
+        makePacket(LEGACY_CMD.FEED_PAPER, uint16LE(rows)),
+      ]);
+      await sendStream(conn.writeCtrl, stream, { chunkSize: 48, delayMs: 15 });
+    }
+
     if (onStatus) onStatus('Paper fed.');
     if (onLog) onLog('Paper fed.');
   }
@@ -373,10 +510,13 @@
     PRINT_WIDTH,
     BYTES_PER_ROW,
     ENERGY_PRESETS,
+    MXW01_INTENSITY,
     crc8,
     makePacket,
+    makeMxwPacket,
     encodeImageData,
     buildPrintJob,
+    buildMxwPrintJob,
     concatPackets,
     connect,
     printImageUrl,
