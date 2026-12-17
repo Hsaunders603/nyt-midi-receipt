@@ -194,7 +194,7 @@ ${listItems}
 
       function appendLog(msg) {
         logEl.style.display = 'block';
-        logEl.textContent += (logEl.textContent ? '\n' : '') + msg;
+        logEl.textContent += (logEl.textContent ? '\\n' : '') + msg;
         logEl.scrollTop = logEl.scrollHeight;
       }
 
