@@ -13,7 +13,7 @@ Designed for Bluetooth-only thermal printers that print through a mobile app
 
 - **Node.js 20+** (uses built-in `fetch` and RegExp `v` flag) **or Docker**
 - A device on your local network (or VPN/Tailscale) to run the server
-- *(For iOS + Bluetooth printing)* Apple **Shortcuts** app and your thermal printer's companion app
+- *(For iOS + Bluetooth printing)* Apple **Shortcuts** app (with your printer's companion app), **or** **Bluefy – Web BLE Browser** on iOS to print directly from the GitHub Pages **Send to Printer** button over BLE
 
 ---
 
@@ -140,6 +140,36 @@ The workflow in [.github/workflows/pages.yml](.github/workflows/pages.yml) build
 
 > **Note:** GitHub Pages requires the `.png` extension so responses return `Content-Type: image/png` directly to iOS Shortcuts and Safari. To add an older date on demand, run **Actions → Deploy Crossword to GitHub Pages → Run workflow** and enter `date` as `YYYY-MM-DD`.
 
+### 3. Direct BLE "Send to Printer" Button on iOS with Bluefy (C17 / Cat Printer)
+
+The GitHub Pages `index.html` includes a **Send to Printer** button (powered by [src/catPrinterWeb.js](src/catPrinterWeb.js)) using the `0xAE30` / `0xAE01` Cat Printer BLE protocol (compatible with Fun Print / iPrint mini printers like the C17).
+
+Because **iOS Safari** (and iOS Chrome) does not support the Web Bluetooth API (`navigator.bluetooth`), use **Bluefy** on iPhone/iPad (or Chrome/Edge on Mac, Windows, or Android).
+
+#### One-Time iPhone Setup
+
+1. Install **Bluefy – Web BLE Browser** from the iOS App Store.
+2. When you first use Bluetooth in Bluefy, tap **Allow** on the iOS Bluetooth permission prompt.
+   - If you ever denied it, enable it in **iPhone Settings → Privacy & Security → Bluetooth → Bluefy**.
+3. Make sure your **C17** is **not** locked by another app:
+   - You do **not** need to pair the C17 in **iPhone Settings → Bluetooth**—BLE printers are discovered directly inside Bluefy.
+   - If **Fun Print** or **iPrint** was recently open, swipe-close it so it releases the BLE connection to the C17.
+
+#### Printing Today's (or an Archived) Crossword in Bluefy
+
+1. Power on your **C17** mini thermal printer and make sure 51mm/58mm paper is loaded.
+2. Open **Bluefy** and navigate to `https://hsaunders603.github.io/nyt-midi-receipt/` (bookmark it in Bluefy for one-tap access).
+3. *(Optional)* Toggle **Include answers** or change **Darkness** (`Light`, `Normal`, `Dark` — `Normal` is the default).
+4. Tap **Feed Paper** for a quick connection test, or tap **Send to Printer** (or **Print** next to any date under **Archive**).
+5. In Bluefy's Bluetooth device picker, select your **C17** printer (it may appear as `C17`, `GT01`, `GB01`, `GB02`, `MX06`, etc.) and tap to connect.
+6. Keep Bluefy open in the foreground until the progress bar finishes and the status says **Print sent!** (streaming a full crossword over BLE takes ~20–30 seconds to avoid overflowing the printer's buffer).
+
+> **Tip (Siri + Bluefy):** Web Bluetooth always requires tapping a button on the page (Siri cannot start a BLE print silently in the background), so you can make a Siri Shortcut with **Open App → Bluefy** (with your GitHub Pages site bookmarked/open) to jump straight there by voice.
+
+#### Desktop / Android (Chrome or Edge)
+
+- Open `https://hsaunders603.github.io/nyt-midi-receipt/` in **Chrome** or **Edge** (HTTPS is required for Web Bluetooth) and click **Send to Printer**.
+
 ---
 
 ## Setup with Siri (iOS Shortcuts)
@@ -167,7 +197,17 @@ If you are running `npm start` or Docker on your own machine instead of GitHub P
 
 ## Troubleshooting
 
-- **Siri says it can't connect / timed out:**
+- **Bluefy shows `Web Bluetooth is not supported` or won't find the C17:**
+  - Confirm you opened `https://hsaunders603.github.io/nyt-midi-receipt/` inside **Bluefy** (not Safari or the in-app browser from another app).
+  - Verify **iPhone Settings → Privacy & Security → Bluetooth → Bluefy** is enabled.
+  - Power-cycle the C17 and force-close **Fun Print** / **iPrint** so another app isn't holding the BLE connection.
+  - Make sure you did not manually hold/pair the printer in another device's Bluetooth menu.
+- **BLE print stops midway or drops lines:**
+  - Keep Bluefy in the foreground while the progress bar is advancing, and keep the phone near the printer.
+  - If your C17 firmware needs slower BLE pacing, increase `delayMs` (default `18`) or reduce `chunkSize` (default `100`) in [src/catPrinterWeb.js](src/catPrinterWeb.js).
+- **Print is too light or too dark over BLE:**
+  - Switch the **Darkness** dropdown on the page between `Light`, `Normal`, and `Dark` (or adjust `ENERGY_PRESETS` in [src/catPrinterWeb.js](src/catPrinterWeb.js)).
+- **Siri says it can't connect / timed out (Local server):**
   - Verify your iPhone is on the same Wi-Fi network as the server.
   - Use your computer's LAN IP (not `localhost` or `127.0.0.1`).
   - Allow port `6434` through your computer's firewall (e.g., Windows Defender Firewall inbound rule for TCP `6434`).
@@ -185,6 +225,7 @@ If you are running `npm start` or Docker on your own machine instead of GitHub P
 src/
   app.js              HTTP server and request validation
   buildPages.js       Static PNG + archive generator for GitHub Pages
+  catPrinterWeb.js    Browser Web Bluetooth driver for C17 / Cat Printer BLE
   fetchMidi.js        Fetches puzzle JSON and overlay art from NYT's v6 API
   parseNYT.js         Parses puzzle cells, clues, notes, and overlay URL
   formatPuzzle.js     Sanitizes emoji/accented text and wraps clue lines

@@ -114,7 +114,7 @@ function renderIndexHtml(todayMeta, archiveMap) {
   const listItems = entries
     .map((entry) => {
       const label = `${escapeHtml(entry.date)} (${escapeHtml(entry.slug)}) — ${escapeHtml(entry.title)}`;
-      return `      <li><a href="./${entry.slug}.png">${label}</a> (<a href="./${entry.slug}-answers.png">answers</a>)</li>`;
+      return `      <li><a href="./${entry.slug}.png">${label}</a> (<a href="./${entry.slug}-answers.png">answers</a>) <button type="button" class="mini-print" data-src="./${entry.slug}.png" data-ans-src="./${entry.slug}-answers.png">Print</button></li>`;
     })
     .join('\n');
 
@@ -126,10 +126,20 @@ function renderIndexHtml(todayMeta, archiveMap) {
   <title>NYT Midi Crossword — ${escapeHtml(todayMeta.title)}</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 600px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; color: #111; }
-    .links { display: flex; gap: 0.75rem; flex-wrap: wrap; margin: 1rem 0; }
-    .links a { padding: 0.5rem 0.85rem; border: 1px solid #222; border-radius: 6px; text-decoration: none; color: #111; font-weight: 600; }
+    .links, .printer-controls { display: flex; gap: 0.65rem; flex-wrap: wrap; align-items: center; margin: 1rem 0; }
+    .links a, button { padding: 0.5rem 0.85rem; border: 1px solid #222; border-radius: 6px; text-decoration: none; color: #111; background: #fff; font-weight: 600; font-size: 0.95rem; cursor: pointer; }
+    button.primary { background: #111; color: #fff; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.mini-print { padding: 0.15rem 0.5rem; font-size: 0.8rem; margin-left: 0.35rem; }
+    .printer-box { border: 1px solid #ddd; border-radius: 8px; padding: 0.85rem 1rem; margin: 1rem 0; background: #fafafa; }
+    .status { font-size: 0.9rem; color: #333; margin-top: 0.4rem; }
+    .warn { font-size: 0.85rem; color: #7a4b00; background: #fff7e6; border: 1px solid #f0d59b; border-radius: 6px; padding: 0.5rem 0.75rem; margin-top: 0.6rem; display: none; }
+    progress { width: 100%; height: 8px; margin-top: 0.4rem; display: none; }
+    label { font-size: 0.9rem; display: inline-flex; align-items: center; gap: 0.35rem; }
+    select { padding: 0.35rem 0.5rem; border: 1px solid #bbb; border-radius: 5px; font-size: 0.9rem; background: #fff; }
     img { max-width: 100%; height: auto; border: 1px solid #ddd; background: #fff; }
     ul { padding-left: 1.25rem; }
+    li { margin-bottom: 0.35rem; }
   </style>
 </head>
 <body>
@@ -137,16 +147,107 @@ function renderIndexHtml(todayMeta, archiveMap) {
   <p><strong>${escapeHtml(todayMeta.title)}</strong><br>${escapeHtml(formatDate(todayMeta.date))}${
     todayMeta.constructors.length ? `<br>By ${escapeHtml(todayMeta.constructors.join(', '))}` : ''
   }</p>
+
+  <div class="printer-box">
+    <div class="printer-controls">
+      <button type="button" id="printBtn" class="primary">Send to Printer</button>
+      <button type="button" id="feedBtn">Feed Paper</button>
+      <label><input type="checkbox" id="answersToggle"> Include answers</label>
+      <label>Darkness
+        <select id="darknessSelect">
+          <option value="light">Light</option>
+          <option value="normal" selected>Normal</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </div>
+    <progress id="printProgress" value="0" max="1"></progress>
+    <div id="printStatus" class="status">Ready for C17 / Cat Printer BLE.</div>
+    <div id="bleWarn" class="warn">Web Bluetooth is not supported in this browser. To use <strong>Send to Printer</strong> on iPhone, open this page in the <strong>Bluefy</strong> browser app (or use Chrome/Edge on Android/Desktop).</div>
+  </div>
+
   <div class="links">
     <a href="./today.png">today.png</a>
     <a href="./today-answers.png">today-answers.png</a>
     <a href="./today-grid.png">today-grid.png</a>
   </div>
-  <p><a href="./today.png"><img src="./today.png" alt="Today's NYT Midi Crossword"></a></p>
+  <p><a href="./today.png"><img id="previewImg" src="./today.png" alt="Today's NYT Midi Crossword"></a></p>
   <h2>Archive</h2>
   <ul>
 ${listItems}
   </ul>
+
+  <script src="./cat-printer.js"></script>
+  <script>
+    (function () {
+      const printBtn = document.getElementById('printBtn');
+      const feedBtn = document.getElementById('feedBtn');
+      const answersToggle = document.getElementById('answersToggle');
+      const darknessSelect = document.getElementById('darknessSelect');
+      const statusEl = document.getElementById('printStatus');
+      const progressEl = document.getElementById('printProgress');
+      const warnEl = document.getElementById('bleWarn');
+      const previewImg = document.getElementById('previewImg');
+
+      if (!navigator.bluetooth) {
+        warnEl.style.display = 'block';
+      }
+
+      answersToggle.addEventListener('change', () => {
+        previewImg.src = answersToggle.checked ? './today-answers.png' : './today.png';
+      });
+
+      function setBusy(busy) {
+        printBtn.disabled = busy;
+        feedBtn.disabled = busy;
+        document.querySelectorAll('.mini-print').forEach((b) => { b.disabled = busy; });
+      }
+
+      async function runPrint(imageUrl) {
+        setBusy(true);
+        progressEl.style.display = 'block';
+        progressEl.value = 0;
+        try {
+          await window.CatPrinter.printImageUrl(imageUrl, {
+            darkness: darknessSelect.value,
+            onStatus: (msg) => { statusEl.textContent = msg; },
+            onProgress: (sent, total) => {
+              progressEl.max = total;
+              progressEl.value = sent;
+            },
+          });
+        } catch (err) {
+          statusEl.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      printBtn.addEventListener('click', () => {
+        runPrint(answersToggle.checked ? './today-answers.png' : './today.png');
+      });
+
+      feedBtn.addEventListener('click', async () => {
+        setBusy(true);
+        try {
+          await window.CatPrinter.feedPaper(64, {
+            onStatus: (msg) => { statusEl.textContent = msg; },
+          });
+        } catch (err) {
+          statusEl.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+        } finally {
+          setBusy(false);
+        }
+      });
+
+      document.querySelectorAll('.mini-print').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const src = answersToggle.checked ? btn.dataset.ansSrc : btn.dataset.src;
+          runPrint(src);
+        });
+      });
+    })();
+  </script>
 </body>
 </html>
 `;
@@ -198,6 +299,7 @@ async function buildPages(opts) {
   }
 
   fs.writeFileSync(metaPath, JSON.stringify(archive, null, 2) + '\n');
+  fs.copyFileSync(path.join(__dirname, 'catPrinterWeb.js'), path.join(opts.outDir, 'cat-printer.js'));
   fs.writeFileSync(path.join(opts.outDir, 'index.html'), renderIndexHtml(isToday ? primaryMeta : latestEntry, archive));
 }
 
