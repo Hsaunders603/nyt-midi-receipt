@@ -275,41 +275,78 @@
     activeConnection = null;
   }
 
-  async function connect(onStatus, onLog, { filterMx = false, writeMode = 'auto' } = {}) {
+  async function tryAutoConnect(log) {
+    if (typeof navigator === 'undefined' || !navigator.bluetooth || typeof navigator.bluetooth.getDevices !== 'function') {
+      return null;
+    }
+    try {
+      const devices = await navigator.bluetooth.getDevices();
+      if (!devices || !devices.length) return null;
+      let savedId = '';
+      try {
+        savedId = (typeof localStorage !== 'undefined' && localStorage.getItem('catprinter_last_id')) || '';
+      } catch {}
+      const match =
+        devices.find((d) => savedId && d.id === savedId) ||
+        devices.find((d) => d.name && /^MX/i.test(d.name)) ||
+        devices[0];
+      if (!match) return null;
+      log(`Auto-connecting to remembered device: ${match.name || match.id}...`);
+      const server = await match.gatt.connect();
+      return { device: match, server };
+    } catch (err) {
+      log(`Auto-connect skipped (${err && err.message ? err.message : err})`);
+      return null;
+    }
+  }
+
+  async function connect(onStatus, onLog, { filterMx = false, writeMode = 'auto', allowPicker = true } = {}) {
     const log = (msg) => {
       if (onLog) onLog(msg);
     };
 
     if (typeof navigator === 'undefined' || !navigator.bluetooth) {
       throw new Error(
-        'Web Bluetooth is not available in this browser. On iPhone, open this page in Bluefy; on Android/Desktop, use Chrome or Edge.'
+        'Web Bluetooth is not available in this browser. On iPhone, open this page in Nuviu or Bluefy; on Android/Desktop, use Chrome or Edge.'
       );
     }
 
-    // Always open a fresh GATT session per job; Bluefy/MXW01 sessions go stale after 0xAA.
+    // Always open a fresh GATT session per job; WebBLE/MXW01 sessions go stale after 0xAA.
     disconnectActive();
 
-    let device;
-    try {
-      if (onStatus) onStatus('Select your MXW01 / C17 printer...');
-      const reqOpts = filterMx
-        ? { filters: [{ namePrefix: 'MX' }], optionalServices: SERVICE_UUIDS }
-        : { acceptAllDevices: true, optionalServices: SERVICE_UUIDS };
-      log(`requestDevice(${filterMx ? 'namePrefix: MX' : 'acceptAllDevices'})...`);
-      device = await navigator.bluetooth.requestDevice(reqOpts);
-    } catch (err) {
-      throw formatErr('requestDevice', err);
-    }
+    let device = null;
+    let server = null;
 
-    log(`Selected: ${device.name || '(unnamed)'} (${device.id || 'no id'})`);
+    const remembered = await tryAutoConnect(log);
+    if (remembered) {
+      device = remembered.device;
+      server = remembered.server;
+    } else {
+      if (!allowPicker) {
+        const err = new Error('Tap Send to Printer to select your MXW01 printer.');
+        err.needsUserGesture = true;
+        throw err;
+      }
+      try {
+        if (onStatus) onStatus('Select your MXW01 / C17 printer...');
+        const reqOpts = filterMx
+          ? { filters: [{ namePrefix: 'MX' }], optionalServices: SERVICE_UUIDS }
+          : { acceptAllDevices: true, optionalServices: SERVICE_UUIDS };
+        log(`requestDevice(${filterMx ? 'namePrefix: MX' : 'acceptAllDevices'})...`);
+        device = await navigator.bluetooth.requestDevice(reqOpts);
+      } catch (err) {
+        throw formatErr('requestDevice', err);
+      }
 
-    let server;
-    try {
-      if (onStatus) onStatus(`Connecting to ${device.name || 'printer'}...`);
-      log('gatt.connect()...');
-      server = await device.gatt.connect();
-    } catch (err) {
-      throw formatErr('gatt.connect', err);
+      log(`Selected: ${device.name || '(unnamed)'} (${device.id || 'no id'})`);
+
+      try {
+        if (onStatus) onStatus(`Connecting to ${device.name || 'printer'}...`);
+        log('gatt.connect()...');
+        server = await device.gatt.connect();
+      } catch (err) {
+        throw formatErr('gatt.connect', err);
+      }
     }
 
     let service;
@@ -515,6 +552,7 @@
       protocol = 'auto',
       filterMx = false,
       writeMode = 'auto',
+      allowPicker = true,
       feedRows = 120,
       chunkSize,
       delayMs,
@@ -523,7 +561,7 @@
       onLog,
     } = {}
   ) {
-    const conn = await connect(onStatus, onLog, { filterMx, writeMode });
+    const conn = await connect(onStatus, onLog, { filterMx, writeMode, allowPicker });
     try {
       const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
 
