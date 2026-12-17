@@ -259,6 +259,17 @@
 
   let activeConnection = null;
 
+  function disconnectActive() {
+    if (activeConnection && activeConnection.device) {
+      try {
+        if (activeConnection.device.gatt && activeConnection.device.gatt.connected) {
+          activeConnection.device.gatt.disconnect();
+        }
+      } catch {}
+    }
+    activeConnection = null;
+  }
+
   async function connect(onStatus, onLog, { filterMx = false } = {}) {
     const log = (msg) => {
       if (onLog) onLog(msg);
@@ -270,10 +281,8 @@
       );
     }
 
-    if (activeConnection && activeConnection.device && activeConnection.device.gatt.connected) {
-      log(`Reusing connection to ${activeConnection.device.name || 'printer'}`);
-      return activeConnection;
-    }
+    // Always open a fresh GATT session per job; Bluefy/MXW01 sessions go stale after 0xAA.
+    disconnectActive();
 
     let device;
     try {
@@ -458,9 +467,10 @@
     await conn.waitNotify(2000, MXW01_CMD.STATUS);
     await conn.writeCtrl(job.startPacket);
     const startAck = await conn.waitNotify(3000, MXW01_CMD.START_PRINT);
-    if (!startAck && onLog) {
-      onLog('Warning: timed out waiting for 0xA9 start ack');
-    } else if (startAck && startAck.length > 6 && startAck[6] !== 0) {
+    if (!startAck) {
+      throw new Error('Printer did not acknowledge print start (0xA9). Power-cycle printer and retry.');
+    }
+    if (startAck.length > 6 && startAck[6] !== 0) {
       throw new Error(`Print request rejected (code ${startAck[6]})`);
     }
 
@@ -483,7 +493,7 @@
       darkness = 'normal',
       protocol = 'auto',
       filterMx = false,
-      feedRows = 80,
+      feedRows = 120,
       chunkSize,
       delayMs,
       onStatus,
@@ -492,41 +502,45 @@
     } = {}
   ) {
     const conn = await connect(onStatus, onLog, { filterMx });
-    const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
+    try {
+      const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
 
-    if (onStatus) onStatus('Preparing image...');
-    const imageData = await loadImageToCanvas(imageUrl);
-    const rows = encodeImageData(imageData);
+      if (onStatus) onStatus('Preparing image...');
+      const imageData = await loadImageToCanvas(imageUrl);
+      const rows = encodeImageData(imageData);
 
-    if (onStatus) onStatus(`Printing ${rows.length} lines (${activeProto})...`);
-    if (activeProto === 'mxw01') {
-      const intensity = MXW01_INTENSITY[darkness] || MXW01_INTENSITY.normal;
-      const job = buildMxwPrintJob(rows, { intensity, feedRows });
-      await sendMxwJob(conn, job, { chunkSize, delayMs, onProgress, onLog });
-    } else {
-      const energy = ENERGY_PRESETS[darkness] || ENERGY_PRESETS.normal;
-      const stream = concatPackets(buildPrintJob(rows, { energy, feedRows }));
-      const legacyChunk = chunkSize || 20;
-      const legacyDelay = delayMs !== undefined ? delayMs : 10;
-      if (onLog) onLog(`Legacy streaming ${stream.length} bytes (${rows.length} lines, chunk=${legacyChunk})...`);
-      await sendStream(conn.writeCtrl, stream, { chunkSize: legacyChunk, delayMs: legacyDelay, onProgress });
+      if (onStatus) onStatus(`Printing ${rows.length} lines (${activeProto})...`);
+      if (activeProto === 'mxw01') {
+        const intensity = MXW01_INTENSITY[darkness] || MXW01_INTENSITY.normal;
+        const job = buildMxwPrintJob(rows, { intensity, feedRows });
+        await sendMxwJob(conn, job, { chunkSize, delayMs, onProgress, onLog });
+      } else {
+        const energy = ENERGY_PRESETS[darkness] || ENERGY_PRESETS.normal;
+        const stream = concatPackets(buildPrintJob(rows, { energy, feedRows }));
+        const legacyChunk = chunkSize || 20;
+        const legacyDelay = delayMs !== undefined ? delayMs : 10;
+        if (onLog) onLog(`Legacy streaming ${stream.length} bytes (${rows.length} lines, chunk=${legacyChunk})...`);
+        await sendStream(conn.writeCtrl, stream, { chunkSize: legacyChunk, delayMs: legacyDelay, onProgress });
+      }
+
+      if (onStatus) onStatus('Print sent!');
+      if (onLog) onLog('Done.');
+    } finally {
+      disconnectActive();
     }
-
-    if (onStatus) onStatus('Print sent!');
-    if (onLog) onLog('Done.');
   }
 
   function buildTestRows() {
     const rows = [];
-    for (let y = 0; y < 60; y++) {
+    for (let y = 0; y < 80; y++) {
       const row = new Uint8Array(BYTES_PER_ROW);
-      if (y < 6 || y >= 54) {
+      if (y < 8 || y >= 72) {
         row.fill(0xff);
       } else {
         row[0] = 0xff;
         row[BYTES_PER_ROW - 1] = 0xff;
-        if (y >= 16 && y < 44) {
-          const pattern = Math.floor((y - 16) / 7) % 2 === 0 ? 0xf0 : 0x0f;
+        if (y >= 16 && y < 64) {
+          const pattern = Math.floor((y - 16) / 8) % 2 === 0 ? 0xf0 : 0x0f;
           for (let x = 8; x < BYTES_PER_ROW - 8; x++) row[x] = pattern;
         }
       }
@@ -544,44 +558,52 @@
     onLog,
   } = {}) {
     const conn = await connect(onStatus, onLog, { filterMx });
-    const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
-    const rows = buildTestRows();
+    try {
+      const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
+      const rows = buildTestRows();
 
-    if (onStatus) onStatus(`Printing test strip (${activeProto})...`);
-    if (activeProto === 'mxw01') {
-      const intensity = MXW01_INTENSITY[darkness] || MXW01_INTENSITY.normal;
-      const job = buildMxwPrintJob(rows, { intensity, feedRows: 60 });
-      await sendMxwJob(conn, job, { onProgress, onLog });
-    } else {
-      const energy = ENERGY_PRESETS[darkness] || ENERGY_PRESETS.normal;
-      const stream = concatPackets(buildPrintJob(rows, { energy, feedRows: 60 }));
-      await sendStream(conn.writeCtrl, stream, { chunkSize: 48, delayMs: 15, onProgress });
+      if (onStatus) onStatus(`Printing test strip (${activeProto})...`);
+      if (activeProto === 'mxw01') {
+        const intensity = MXW01_INTENSITY[darkness] || MXW01_INTENSITY.normal;
+        const job = buildMxwPrintJob(rows, { intensity, feedRows: 140 });
+        await sendMxwJob(conn, job, { onProgress, onLog });
+      } else {
+        const energy = ENERGY_PRESETS[darkness] || ENERGY_PRESETS.normal;
+        const stream = concatPackets(buildPrintJob(rows, { energy, feedRows: 140 }));
+        await sendStream(conn.writeCtrl, stream, { chunkSize: 48, delayMs: 15, onProgress });
+      }
+
+      if (onStatus) onStatus('Test strip sent!');
+      if (onLog) onLog('Done.');
+    } finally {
+      disconnectActive();
     }
-
-    if (onStatus) onStatus('Test strip sent!');
-    if (onLog) onLog('Done.');
   }
 
   async function feedPaper(rows = 120, { protocol = 'auto', filterMx = false, onStatus, onLog } = {}) {
     const conn = await connect(onStatus, onLog, { filterMx });
-    const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
+    try {
+      const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
 
-    if (activeProto === 'mxw01') {
-      const job = buildMxwPrintJob([], {
-        intensity: MXW01_INTENSITY.normal,
-        feedRows: Math.max(MIN_MXW_ROWS, rows),
-      });
-      await sendMxwJob(conn, job, { onLog });
-    } else {
-      const stream = concatPackets([
-        makePacket(LEGACY_CMD.SET_SPEED, [0x19]),
-        makePacket(LEGACY_CMD.FEED_PAPER, uint16LE(rows)),
-      ]);
-      await sendStream(conn.writeCtrl, stream, { chunkSize: 48, delayMs: 15 });
+      if (activeProto === 'mxw01') {
+        const job = buildMxwPrintJob([], {
+          intensity: MXW01_INTENSITY.normal,
+          feedRows: Math.max(MIN_MXW_ROWS, rows),
+        });
+        await sendMxwJob(conn, job, { onLog });
+      } else {
+        const stream = concatPackets([
+          makePacket(LEGACY_CMD.SET_SPEED, [0x19]),
+          makePacket(LEGACY_CMD.FEED_PAPER, uint16LE(rows)),
+        ]);
+        await sendStream(conn.writeCtrl, stream, { chunkSize: 48, delayMs: 15 });
+      }
+
+      if (onStatus) onStatus('Paper fed.');
+      if (onLog) onLog('Paper fed.');
+    } finally {
+      disconnectActive();
     }
-
-    if (onStatus) onStatus('Paper fed.');
-    if (onLog) onLog('Paper fed.');
   }
 
   return {
