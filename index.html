@@ -4,6 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NYT Midi Crossword — Eat Your Words</title>
+  <script>
+    if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
+      history.replaceState(null, '', location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 600px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; color: #111; }
     .links, .printer-controls { display: flex; gap: 0.65rem; flex-wrap: wrap; align-items: center; margin: 1rem 0; }
@@ -143,13 +148,22 @@
       const params = new URLSearchParams(window.location.search);
       const preferredDeviceId = params.get('deviceId') || params.get('device_id') || '';
 
+      function resolveAsset(relPath) {
+        const u = new URL(window.location.href);
+        if (!u.pathname.endsWith('/') && !u.pathname.endsWith('.html')) {
+          u.pathname += '/';
+        }
+        return new URL(relPath, u).toString();
+      }
+
       async function runPrint(imageUrl, { allowPicker = true, preserveLog = false } = {}) {
+        const targetUrl = resolveAsset(imageUrl);
         setBusy(true);
         if (!preserveLog) logEl.textContent = '';
         progressEl.style.display = 'block';
         progressEl.value = 0;
         try {
-          await window.CatPrinter.printImageUrl(imageUrl, {
+          await window.CatPrinter.printImageUrl(targetUrl, {
             darkness: darknessSelect.value,
             protocol: protocolSelect.value,
             filterMx: filterMxToggle.checked,
