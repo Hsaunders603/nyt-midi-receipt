@@ -155,7 +155,7 @@ function renderIndexHtml(todayMeta, archiveMap) {
       <button type="button" id="testBtn">Test Strip</button>
       <button type="button" id="feedBtn">Feed Paper</button>
       <label><input type="checkbox" id="answersToggle"> Include answers</label>
-      <label><input type="checkbox" id="filterMxToggle"> Filter MXW01</label>
+      <label><input type="checkbox" id="filterMxToggle" checked> Filter MXW01</label>
       <label>Darkness
         <select id="darknessSelect">
           <option value="light">Light</option>
@@ -188,7 +188,7 @@ function renderIndexHtml(todayMeta, archiveMap) {
     <div id="printStatus" class="status">Ready for C17 / Cat Printer BLE.</div>
     <div id="savedPrinter" class="status" style="display:none;color:#555;"></div>
     <pre id="bleLog"></pre>
-    <div id="bleWarn" class="warn">Web Bluetooth is not supported in this browser. To use <strong>Send to Printer</strong> on iPhone, open this page in the <strong>Bluefy</strong> browser app (or use Chrome/Edge on Android/Desktop).</div>
+    <div id="bleWarn" class="warn">Web Bluetooth is not supported in this browser. To use <strong>Send to Printer</strong> on iPhone, open this page in <strong>Nuviu</strong> (recommended) or <strong>Bluefy</strong> (or use Chrome/Edge on Android/Desktop).</div>
   </div>
 
   <div class="links">
@@ -254,7 +254,7 @@ ${listItems}
         document.querySelectorAll('.mini-print').forEach((b) => { b.disabled = busy; });
       }
 
-      async function runPrint(imageUrl) {
+      async function runPrint(imageUrl, { allowPicker = true } = {}) {
         setBusy(true);
         logEl.textContent = '';
         progressEl.style.display = 'block';
@@ -264,6 +264,7 @@ ${listItems}
             darkness: darknessSelect.value,
             protocol: protocolSelect.value,
             filterMx: filterMxToggle.checked,
+            allowPicker,
             chunkSize: parseInt(chunkSelect.value, 10) || undefined,
             writeMode: writeSelect.value,
             onStatus: (msg) => { statusEl.textContent = msg; },
@@ -276,8 +277,13 @@ ${listItems}
           refreshSavedPrinter();
         } catch (err) {
           const msg = err && err.message ? err.message : String(err);
-          statusEl.textContent = 'Error: ' + msg;
-          appendLog('ERROR: ' + msg);
+          if (err && err.needsUserGesture) {
+            statusEl.textContent = msg;
+            progressEl.style.display = 'none';
+          } else {
+            statusEl.textContent = 'Error: ' + msg;
+            appendLog('ERROR: ' + msg);
+          }
         } finally {
           setBusy(false);
         }
@@ -344,6 +350,17 @@ ${listItems}
           runPrint(src);
         });
       });
+
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('answers') === '1') {
+        answersToggle.checked = true;
+        previewImg.src = './today-answers.png';
+      }
+      if (params.get('autoprint') === '1' && navigator.bluetooth) {
+        window.addEventListener('load', () => {
+          runPrint(answersToggle.checked ? './today-answers.png' : './today.png', { allowPicker: false });
+        });
+      }
     })();
   </script>
 </body>

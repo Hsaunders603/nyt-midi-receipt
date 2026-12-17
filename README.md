@@ -13,7 +13,7 @@ Designed for Bluetooth-only thermal printers that print through a mobile app
 
 - **Node.js 20+** (uses built-in `fetch` and RegExp `v` flag) **or Docker**
 - A device on your local network (or VPN/Tailscale) to run the server
-- *(For iOS + Bluetooth printing)* Apple **Shortcuts** app (with your printer's companion app), **or** **Bluefy – Web BLE Browser** on iOS to print directly from the GitHub Pages **Send to Printer** button over BLE
+- *(For iOS + Bluetooth printing)* **Nuviu** (recommended Web BLE browser on iOS) for direct BLE printing from the GitHub Pages **Send to Printer** button, **or** Apple **Shortcuts** app + your printer's companion app
 
 ---
 
@@ -140,31 +140,33 @@ The workflow in [.github/workflows/pages.yml](.github/workflows/pages.yml) build
 
 > **Note:** GitHub Pages requires the `.png` extension so responses return `Content-Type: image/png` directly to iOS Shortcuts and Safari. To add an older date on demand, run **Actions → Deploy Crossword to GitHub Pages → Run workflow** and enter `date` as `YYYY-MM-DD`.
 
-### 3. Direct BLE "Send to Printer" Button on iOS with Bluefy (C17 / Cat Printer)
+### 3. Direct BLE "Send to Printer" Button on iOS with Nuviu / Bluefy (C17 / MXW01)
 
-The GitHub Pages `index.html` includes a **Send to Printer** button (powered by [src/catPrinterWeb.js](src/catPrinterWeb.js)) using the `0xAE30` / `0xAE01` Cat Printer BLE protocol (compatible with Fun Print / iPrint mini printers like the C17).
+The GitHub Pages `index.html` includes a **Send to Printer** button (powered by [src/catPrinterWeb.js](src/catPrinterWeb.js)) supporting both the **MXW01 / C17 (`0x22 0x21` + `0xAE03`)** protocol and legacy **`0x51 0x78`** Cat Printers.
 
-Because **iOS Safari** (and iOS Chrome) does not support the Web Bluetooth API (`navigator.bluetooth`), use **Bluefy** on iPhone/iPad (or Chrome/Edge on Mac, Windows, or Android).
+Because **iOS Safari** (and iOS Chrome) does not support the Web Bluetooth API (`navigator.bluetooth`), use **Nuviu** (recommended for C17/MXW01) on iPhone/iPad, or Chrome/Edge on Mac, Windows, or Android.
 
 #### One-Time iPhone Setup
 
-1. Install **Bluefy – Web BLE Browser** from the iOS App Store.
-2. When you first use Bluetooth in Bluefy, tap **Allow** on the iOS Bluetooth permission prompt.
-   - If you ever denied it, enable it in **iPhone Settings → Privacy & Security → Bluetooth → Bluefy**.
+1. Install **Nuviu** (Web BLE browser) from the iOS App Store.
+2. When you first use Bluetooth in Nuviu, tap **Allow** on the iOS Bluetooth permission prompt (check **iPhone Settings → Privacy & Security → Bluetooth → Nuviu** if needed).
 3. Make sure your **C17** is **not** locked by another app:
-   - You do **not** need to pair the C17 in **iPhone Settings → Bluetooth**—BLE printers are discovered directly inside Bluefy.
+   - You do **not** need to pair the C17 in **iPhone Settings → Bluetooth**—BLE printers are discovered directly inside Nuviu.
    - If **Fun Print** or **iPrint** was recently open, swipe-close it so it releases the BLE connection to the C17.
 
-#### Printing Today's (or an Archived) Crossword in Bluefy
+#### Printing Today's (or an Archived) Crossword in Nuviu
 
-1. Power on your **C17** mini thermal printer and make sure 51mm/58mm paper is loaded.
-2. Open **Bluefy** and navigate to `https://hsaunders603.github.io/nyt-midi-receipt/` (bookmark it in Bluefy for one-tap access).
+1. Power on your **C17** mini thermal printer and make sure 51mm/58mm continuous paper is loaded.
+2. Open **Nuviu** and navigate to `https://hsaunders603.github.io/nyt-midi-receipt/` (or `?autoprint=1` if Nuviu has already remembered your `MXW01` via `getDevices()`).
 3. *(Optional)* Toggle **Include answers** or change **Darkness** (`Light`, `Normal`, `Dark` — `Normal` is the default).
-4. Tap **Feed Paper** for a quick connection test, or tap **Send to Printer** (or **Print** next to any date under **Archive**).
-5. In Bluefy's Bluetooth device picker, select your **C17** printer (it may appear as `C17`, `GT01`, `GB01`, `GB02`, `MX06`, etc.) and tap to connect.
-6. Keep Bluefy open in the foreground until the progress bar finishes and the status says **Print sent!** (streaming a full crossword over BLE takes ~20–30 seconds to avoid overflowing the printer's buffer).
+4. Tap **Test Strip** for a fast 2-second test, or tap **Send to Printer** (or **Print** next to any date under **Archive**).
+5. In the Bluetooth device picker (with **Filter MXW01** checked), select **`MXW01`** and tap to connect. On subsequent runs, if Nuviu supports `navigator.bluetooth.getDevices()`, it will reconnect to `MXW01` automatically.
+6. Keep Nuviu open in the foreground until the progress bar finishes and the status says **Print sent!**.
 
-> **Tip (Siri + Bluefy):** Web Bluetooth always requires tapping a button on the page (Siri cannot start a BLE print silently in the background), so you can make a Siri Shortcut with **Open App → Bluefy** (with your GitHub Pages site bookmarked/open) to jump straight there by voice.
+> **Siri / Apple Shortcuts note:** Apple Shortcuts cannot connect directly to BLE GATT characteristics (`0xAE30` / `0xAE03`) and iOS rejects unsigned `.shortcut` files generated outside Apple's ecosystem. To launch Nuviu by voice or from your Home Screen:
+> 1. Open **Shortcuts** → **+** → rename to **`Print the midi`**.
+> 2. Add **Open App** and choose **Nuviu** (keep `https://hsaunders603.github.io/nyt-midi-receipt/?autoprint=1` open/bookmarked in Nuviu).
+> 3. Turn on your C17, say **"Hey Siri, print the midi"** (or tap the Shortcut icon), and tap **Send to Printer** if Nuviu prompts for the picker.
 
 #### Desktop / Android (Chrome or Edge)
 
@@ -197,14 +199,15 @@ If you are running `npm start` or Docker on your own machine instead of GitHub P
 
 ## Troubleshooting
 
-- **Bluefy shows `Web Bluetooth is not supported` or won't find the C17:**
-  - Confirm you opened `https://hsaunders603.github.io/nyt-midi-receipt/` inside **Bluefy** (not Safari or the in-app browser from another app).
-  - Verify **iPhone Settings → Privacy & Security → Bluetooth → Bluefy** is enabled.
+- **Nuviu / Bluefy shows `Web Bluetooth is not supported` or won't find the C17:**
+  - Confirm you opened `https://hsaunders603.github.io/nyt-midi-receipt/` inside **Nuviu** or **Bluefy** (not Safari or Chrome on iOS).
+  - Verify **iPhone Settings → Privacy & Security → Bluetooth → Nuviu** (or **Bluefy**) is enabled.
   - Power-cycle the C17 and force-close **Fun Print** / **iPrint** so another app isn't holding the BLE connection.
   - Make sure you did not manually hold/pair the printer in another device's Bluetooth menu.
-- **BLE print stops midway or drops lines:**
-  - Keep Bluefy in the foreground while the progress bar is advancing, and keep the phone near the printer.
-  - If your C17 firmware needs slower BLE pacing, increase `delayMs` (default `18`) or reduce `chunkSize` (default `100`) in [src/catPrinterWeb.js](src/catPrinterWeb.js).
+- **BLE print stops midway, times out on `0xAA`, or prints blank paper:**
+  - Use **Nuviu** instead of Bluefy on iOS (Bluefy can drop `AE03` writes on `MXW01` printers).
+  - Keep Nuviu in the foreground while the progress bar is advancing, and keep the phone near the printer.
+  - Try **Chunk: `20 B`** or **Write: `withResp`** on the page if your BLE connection drops packets.
 - **Print is too light or too dark over BLE:**
   - Switch the **Darkness** dropdown on the page between `Light`, `Normal`, and `Dark` (or adjust `ENERGY_PRESETS` in [src/catPrinterWeb.js](src/catPrinterWeb.js)).
 - **Siri says it can't connect / timed out (Local server):**
