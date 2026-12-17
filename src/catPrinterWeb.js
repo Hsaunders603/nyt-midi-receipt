@@ -275,23 +275,27 @@
     activeConnection = null;
   }
 
-  async function tryAutoConnect(log) {
+  async function tryAutoConnect(log, preferredId) {
     if (typeof navigator === 'undefined' || !navigator.bluetooth || typeof navigator.bluetooth.getDevices !== 'function') {
+      log('getDevices() not supported by this browser');
       return null;
     }
     try {
       const devices = await navigator.bluetooth.getDevices();
+      log(`getDevices() returned ${devices ? devices.length : 0} device(s)`);
       if (!devices || !devices.length) return null;
-      let savedId = '';
-      try {
-        savedId = (typeof localStorage !== 'undefined' && localStorage.getItem('catprinter_last_id')) || '';
-      } catch {}
+      let savedId = preferredId || '';
+      if (!savedId) {
+        try {
+          savedId = (typeof localStorage !== 'undefined' && localStorage.getItem('catprinter_last_id')) || '';
+        } catch {}
+      }
       const match =
         devices.find((d) => savedId && d.id === savedId) ||
         devices.find((d) => d.name && /^MX/i.test(d.name)) ||
         devices[0];
       if (!match) return null;
-      log(`Auto-connecting to remembered device: ${match.name || match.id}...`);
+      log(`Auto-connecting to: ${match.name || match.id}...`);
       const server = await match.gatt.connect();
       return { device: match, server };
     } catch (err) {
@@ -300,7 +304,7 @@
     }
   }
 
-  async function connect(onStatus, onLog, { filterMx = false, writeMode = 'auto', allowPicker = true } = {}) {
+  async function connect(onStatus, onLog, { filterMx = false, writeMode = 'auto', allowPicker = true, deviceId = '' } = {}) {
     const log = (msg) => {
       if (onLog) onLog(msg);
     };
@@ -317,7 +321,7 @@
     let device = null;
     let server = null;
 
-    const remembered = await tryAutoConnect(log);
+    const remembered = await tryAutoConnect(log, deviceId);
     if (remembered) {
       device = remembered.device;
       server = remembered.server;
@@ -553,6 +557,7 @@
       filterMx = false,
       writeMode = 'auto',
       allowPicker = true,
+      deviceId = '',
       feedRows = 120,
       chunkSize,
       delayMs,
@@ -561,7 +566,7 @@
       onLog,
     } = {}
   ) {
-    const conn = await connect(onStatus, onLog, { filterMx, writeMode, allowPicker });
+    const conn = await connect(onStatus, onLog, { filterMx, writeMode, allowPicker, deviceId });
     try {
       const activeProto = protocol === 'auto' ? conn.detectedProtocol : protocol;
 

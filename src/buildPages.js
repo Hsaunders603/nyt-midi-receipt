@@ -254,9 +254,12 @@ ${listItems}
         document.querySelectorAll('.mini-print').forEach((b) => { b.disabled = busy; });
       }
 
-      async function runPrint(imageUrl, { allowPicker = true } = {}) {
+      const params = new URLSearchParams(window.location.search);
+      const preferredDeviceId = params.get('deviceId') || params.get('device_id') || '';
+
+      async function runPrint(imageUrl, { allowPicker = true, preserveLog = false } = {}) {
         setBusy(true);
-        logEl.textContent = '';
+        if (!preserveLog) logEl.textContent = '';
         progressEl.style.display = 'block';
         progressEl.value = 0;
         try {
@@ -265,6 +268,7 @@ ${listItems}
             protocol: protocolSelect.value,
             filterMx: filterMxToggle.checked,
             allowPicker,
+            deviceId: preferredDeviceId,
             chunkSize: parseInt(chunkSelect.value, 10) || undefined,
             writeMode: writeSelect.value,
             onStatus: (msg) => { statusEl.textContent = msg; },
@@ -351,14 +355,18 @@ ${listItems}
         });
       });
 
-      const params = new URLSearchParams(window.location.search);
       if (params.get('answers') === '1') {
         answersToggle.checked = true;
         previewImg.src = './today-answers.png';
       }
-      if (params.get('autoprint') === '1' && navigator.bluetooth) {
+      if ((params.get('autoprint') === '1' || params.get('action') === 'print') && navigator.bluetooth) {
         window.addEventListener('load', () => {
-          runPrint(answersToggle.checked ? './today-answers.png' : './today.png', { allowPicker: false });
+          logEl.textContent = '';
+          appendLog('Auto-print URL: ' + window.location.href);
+          runPrint(answersToggle.checked ? './today-answers.png' : './today.png', {
+            allowPicker: false,
+            preserveLog: true,
+          });
         });
       }
     })();
