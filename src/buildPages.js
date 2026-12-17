@@ -164,6 +164,7 @@ function renderIndexHtml(todayMeta, archiveMap) {
     </div>
     <progress id="printProgress" value="0" max="1"></progress>
     <div id="printStatus" class="status">Ready for C17 / Cat Printer BLE.</div>
+    <div id="savedPrinter" class="status" style="display:none;color:#555;"></div>
     <pre id="bleLog"></pre>
     <div id="bleWarn" class="warn">Web Bluetooth is not supported in this browser. To use <strong>Send to Printer</strong> on iPhone, open this page in the <strong>Bluefy</strong> browser app (or use Chrome/Edge on Android/Desktop).</div>
   </div>
@@ -187,10 +188,23 @@ ${listItems}
       const answersToggle = document.getElementById('answersToggle');
       const darknessSelect = document.getElementById('darknessSelect');
       const statusEl = document.getElementById('printStatus');
+      const savedEl = document.getElementById('savedPrinter');
       const logEl = document.getElementById('bleLog');
       const progressEl = document.getElementById('printProgress');
       const warnEl = document.getElementById('bleWarn');
       const previewImg = document.getElementById('previewImg');
+
+      function refreshSavedPrinter() {
+        try {
+          const id = localStorage.getItem('catprinter_last_id');
+          const name = localStorage.getItem('catprinter_last_name');
+          if (id || name) {
+            savedEl.style.display = 'block';
+            savedEl.textContent = 'Last working printer: ' + (name ? name + ' — ' : '') + id;
+          }
+        } catch {}
+      }
+      refreshSavedPrinter();
 
       function appendLog(msg) {
         logEl.style.display = 'block';
@@ -227,6 +241,7 @@ ${listItems}
               progressEl.value = sent;
             },
           });
+          refreshSavedPrinter();
         } catch (err) {
           const msg = err && err.message ? err.message : String(err);
           statusEl.textContent = 'Error: ' + msg;
@@ -248,6 +263,7 @@ ${listItems}
             onStatus: (msg) => { statusEl.textContent = msg; },
             onLog: appendLog,
           });
+          refreshSavedPrinter();
         } catch (err) {
           const msg = err && err.message ? err.message : String(err);
           statusEl.textContent = 'Error: ' + msg;
