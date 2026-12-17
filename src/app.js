@@ -4,7 +4,7 @@
 //   GET /print                     alias for /crossword.png
 //   GET /crossword.png?date=YYYY-MM-DD   specific day's puzzle
 //   GET /crossword.png?answers=1   include the answer key
-//   GET /crossword.png?width=384   custom image width in px (default 576)
+//   GET /crossword.png?width=384   custom image width in px (default 384)
 //   GET /preview                   text preview of the puzzle
 //   GET /grid.png                  rendered grid image only
 
@@ -16,18 +16,28 @@ const renderCrossword = require('./renderCrossword');
 const { previewText } = require('./formatPuzzle');
 
 const PORT = process.env.PORT || 6434;
-const IMAGE_WIDTH = parseInt(process.env.IMAGE_WIDTH || String(renderCrossword.DEFAULT_WIDTH), 10);
-const PREVIEW_WIDTH = 48;
+
+function parseEnvWidth(raw) {
+  if (!raw) return renderCrossword.DEFAULT_WIDTH;
+  if (!/^\d+$/.test(raw) || parseInt(raw, 10) < 1) {
+    console.warn(`Invalid IMAGE_WIDTH "${raw}", using default ${renderCrossword.DEFAULT_WIDTH}`);
+    return renderCrossword.DEFAULT_WIDTH;
+  }
+  return renderCrossword.clampWidth(parseInt(raw, 10));
+}
+
+const IMAGE_WIDTH = parseEnvWidth(process.env.IMAGE_WIDTH);
 
 function parseImageWidth(query) {
   const raw = query.get('width');
   if (raw === null || raw === '') return IMAGE_WIDTH;
-  if (!/^\d+$/.test(raw)) {
+  const parsed = /^\d+$/.test(raw) ? parseInt(raw, 10) : 0;
+  if (parsed < 1) {
     const err = new Error('width must be a positive integer');
     err.status = 400;
     throw err;
   }
-  return parseInt(raw, 10);
+  return renderCrossword.clampWidth(parsed);
 }
 
 async function getPuzzle(query) {
@@ -68,7 +78,7 @@ const server = http.createServer(async (req, res) => {
             'GET /print                       alias for /crossword.png\n' +
             'GET /crossword.png?date=YYYY-MM-DD\n' +
             'GET /crossword.png?answers=1     include answer key\n' +
-            'GET /crossword.png?width=384     override width in px (default 576)\n' +
+            `GET /crossword.png?width=384     override width in px (default ${IMAGE_WIDTH})\n` +
             'GET /preview                     text preview\n' +
             'GET /grid.png                    rendered grid image only\n'
         );
@@ -87,16 +97,17 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       case '/preview': {
+        const cols = renderCrossword.columnsForWidth(parseImageWidth(url.searchParams));
         const puzzle = await getPuzzle(url.searchParams);
-        const body = previewText(puzzle, { answers, width: PREVIEW_WIDTH }) + '\n';
+        const body = previewText(puzzle, { answers, width: cols }) + '\n';
         res.writeHead(200, { 'content-type': 'text/plain' });
         res.end(body);
         return;
       }
       case '/grid.png': {
-        const width = url.searchParams.has('width') ? parseImageWidth(url.searchParams) : undefined;
+        const width = parseImageWidth(url.searchParams);
         const puzzle = await getPuzzle(url.searchParams);
-        const png = renderGrid(puzzle, puzzle.overlay, width ? { maxWidth: width } : undefined);
+        const png = renderGrid(puzzle, puzzle.overlay, { maxWidth: width });
         res.writeHead(200, {
           'content-type': 'image/png',
           'content-disposition': `inline; filename="nyt-midi-grid-${puzzle.date}.png"`,

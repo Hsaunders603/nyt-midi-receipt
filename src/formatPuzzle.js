@@ -97,18 +97,27 @@ function noteLines(puzzle, width) {
   return puzzle.notes.flatMap((note) => wrap(sanitize(note), width, 0));
 }
 
-function answerLines(puzzle) {
+function answerLines(puzzle, width) {
   const lines = [{ bold: true, text: 'ANSWERS' }];
   for (const dir of ['across', 'down']) {
     const suffix = dir === 'across' ? 'A' : 'D';
     for (const clue of puzzle.clues[dir]) {
-      lines.push({ text: `${clue.label}${suffix} ${clue.answer}` });
+      const head = `${clue.label}${suffix} `;
+      const text = head + sanitize(clue.answer);
+      if (width) {
+        const indent = Math.min(head.length, Math.floor(width / 3));
+        for (const l of wrap(text, width, indent)) {
+          lines.push({ text: l });
+        }
+      } else {
+        lines.push({ text });
+      }
     }
   }
   return lines;
 }
 
-function previewText(puzzle, { answers = false, width = 48 } = {}) {
+function previewText(puzzle, { answers = false, width = 31 } = {}) {
   const header = [
     'NYT MIDI',
     sanitize(puzzle.title),
@@ -118,7 +127,7 @@ function previewText(puzzle, { answers = false, width = 48 } = {}) {
     `[${puzzle.width}x${puzzle.height} grid image${puzzle.overlay ? ' + overlay art' : ''}]`,
     '',
   ];
-  const body = clueLines(puzzle, width).concat(answers ? answerLines(puzzle) : []);
+  const body = clueLines(puzzle, width).concat(answers ? answerLines(puzzle, width) : []);
   return header.concat(body.map((l) => l.text)).join('\n');
 }
 

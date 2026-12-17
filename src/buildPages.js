@@ -1,0 +1,211 @@
+// Builds static PNGs and an archive index for GitHub Pages.
+//
+// Outputs in --out (default ./dist):
+//   today.png              Today's full crossword PNG (384px for 51mm paper)
+//   today-answers.png      Today's full crossword PNG with answers
+//   today-grid.png         Today's grid PNG only
+//   <MMDDYYYY>.png         Archived puzzle PNG (e.g. 12152026.png)
+//   <MMDDYYYY>-answers.png Archived puzzle PNG with answers
+//   index.html             Mobile-friendly page + archive links
+//   archive.json           Metadata index for archived puzzles
+//   .nojekyll              Disables Jekyll processing on GitHub Pages
+
+const fs = require('fs');
+const path = require('path');
+const fetchMidi = require('./fetchMidi');
+const parse = require('./parseNYT');
+const renderGrid = require('./renderGrid');
+const renderCrossword = require('./renderCrossword');
+const { sanitize, formatDate } = require('./formatPuzzle');
+
+function parseArgs(argv) {
+  const opts = {
+    outDir: path.resolve(process.env.OUT_DIR || 'dist'),
+    width: renderCrossword.clampWidth(
+      parseInt(process.env.IMAGE_WIDTH || String(renderCrossword.DEFAULT_WIDTH), 10)
+    ),
+    date: process.env.PUZZLE_DATE || undefined,
+    backfillDays: Math.max(0, parseInt(process.env.BACKFILL_DAYS || '7', 10) || 0),
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--out' && argv[i + 1]) {
+      opts.outDir = path.resolve(argv[++i]);
+    } else if (arg === '--width' && argv[i + 1]) {
+      opts.width = renderCrossword.clampWidth(parseInt(argv[++i], 10));
+    } else if (arg === '--date' && argv[i + 1]) {
+      opts.date = argv[++i];
+    } else if (arg === '--backfill' && argv[i + 1]) {
+      opts.backfillDays = Math.max(0, parseInt(argv[++i], 10) || 0);
+    }
+  }
+  return opts;
+}
+
+// Convert YYYY-MM-DD -> MMDDYYYY (e.g. 2026-12-15 -> 12152026).
+function toArchiveSlug(isoDate) {
+  const [year, month, day] = isoDate.split('-');
+  return `${month}${day}${year}`;
+}
+
+function shiftIsoDate(isoDate, deltaDays) {
+  const d = new Date(`${isoDate}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + deltaDays);
+  return d.toISOString().slice(0, 10);
+}
+
+async function loadPuzzle(date) {
+  const puzzle = parse(await fetchMidi(date));
+  let overlay = null;
+  if (puzzle.overlayUrl) {
+    try {
+      overlay = await fetchMidi.fetchAsset(puzzle.overlayUrl);
+    } catch (err) {
+      console.warn(`overlay fetch failed for ${puzzle.date}: ${err.message}`);
+    }
+  }
+  puzzle.overlay = overlay;
+  return puzzle;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function readArchiveMeta(metaPath) {
+  if (!fs.existsSync(metaPath)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function writePuzzleFiles(outDir, puzzle, width, { isToday = false } = {}) {
+  const slug = toArchiveSlug(puzzle.date);
+  const crosswordPng = renderCrossword(puzzle, puzzle.overlay, { answers: false, width });
+  const answersPng = renderCrossword(puzzle, puzzle.overlay, { answers: true, width });
+
+  fs.writeFileSync(path.join(outDir, `${slug}.png`), crosswordPng);
+  fs.writeFileSync(path.join(outDir, `${slug}-answers.png`), answersPng);
+
+  if (isToday) {
+    const gridPng = renderGrid(puzzle, puzzle.overlay, { maxWidth: width });
+    fs.writeFileSync(path.join(outDir, 'today.png'), crosswordPng);
+    fs.writeFileSync(path.join(outDir, 'today-answers.png'), answersPng);
+    fs.writeFileSync(path.join(outDir, 'today-grid.png'), gridPng);
+  }
+
+  return {
+    date: puzzle.date,
+    slug,
+    title: sanitize(puzzle.title),
+    constructors: puzzle.constructors.map(sanitize),
+  };
+}
+
+function renderIndexHtml(todayMeta, archiveMap) {
+  const entries = Object.values(archiveMap).sort((a, b) => b.date.localeCompare(a.date));
+  const listItems = entries
+    .map((entry) => {
+      const label = `${escapeHtml(entry.date)} (${escapeHtml(entry.slug)}) — ${escapeHtml(entry.title)}`;
+      return `      <li><a href="./${entry.slug}.png">${label}</a> (<a href="./${entry.slug}-answers.png">answers</a>)</li>`;
+    })
+    .join('\n');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NYT Midi Crossword — ${escapeHtml(todayMeta.title)}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 600px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; color: #111; }
+    .links { display: flex; gap: 0.75rem; flex-wrap: wrap; margin: 1rem 0; }
+    .links a { padding: 0.5rem 0.85rem; border: 1px solid #222; border-radius: 6px; text-decoration: none; color: #111; font-weight: 600; }
+    img { max-width: 100%; height: auto; border: 1px solid #ddd; background: #fff; }
+    ul { padding-left: 1.25rem; }
+  </style>
+</head>
+<body>
+  <h1>NYT Midi Crossword</h1>
+  <p><strong>${escapeHtml(todayMeta.title)}</strong><br>${escapeHtml(formatDate(todayMeta.date))}${
+    todayMeta.constructors.length ? `<br>By ${escapeHtml(todayMeta.constructors.join(', '))}` : ''
+  }</p>
+  <div class="links">
+    <a href="./today.png">today.png</a>
+    <a href="./today-answers.png">today-answers.png</a>
+    <a href="./today-grid.png">today-grid.png</a>
+  </div>
+  <p><a href="./today.png"><img src="./today.png" alt="Today's NYT Midi Crossword"></a></p>
+  <h2>Archive</h2>
+  <ul>
+${listItems}
+  </ul>
+</body>
+</html>
+`;
+}
+
+async function buildPages(opts) {
+  fs.mkdirSync(opts.outDir, { recursive: true });
+  fs.writeFileSync(path.join(opts.outDir, '.nojekyll'), '');
+
+  const metaPath = path.join(opts.outDir, 'archive.json');
+  const archive = readArchiveMeta(metaPath);
+
+  if (opts.date && !/^\d{4}-\d{2}-\d{2}$/.test(opts.date)) {
+    throw new Error('date must be YYYY-MM-DD');
+  }
+
+  // Always fetch current "today" puzzle unless a specific single date was requested.
+  const primary = await loadPuzzle(opts.date);
+  const isToday = !opts.date;
+  const primaryMeta = writePuzzleFiles(opts.outDir, primary, opts.width, { isToday });
+  archive[primaryMeta.slug] = primaryMeta;
+  console.log(`Built ${primaryMeta.slug}.png (${primaryMeta.date}: ${primaryMeta.title})`);
+
+  // Backfill recent missing archive dates so older links like /12152026.png exist immediately.
+  for (let offset = 1; offset <= opts.backfillDays; offset++) {
+    const iso = shiftIsoDate(primary.date, -offset);
+    const slug = toArchiveSlug(iso);
+    const pngExists = fs.existsSync(path.join(opts.outDir, `${slug}.png`));
+    const ansExists = fs.existsSync(path.join(opts.outDir, `${slug}-answers.png`));
+    if (pngExists && ansExists && archive[slug]) continue;
+
+    try {
+      const past = await loadPuzzle(iso);
+      const pastMeta = writePuzzleFiles(opts.outDir, past, opts.width, { isToday: false });
+      archive[pastMeta.slug] = pastMeta;
+      console.log(`Backfilled ${pastMeta.slug}.png (${pastMeta.date}: ${pastMeta.title})`);
+    } catch (err) {
+      console.warn(`Skipping ${iso} (${slug}): ${err.message}`);
+    }
+  }
+
+  // Re-ensure today.png exists even if invoked with --date for an older puzzle.
+  const latestEntry = Object.values(archive).sort((a, b) => b.date.localeCompare(a.date))[0] || primaryMeta;
+  if (!fs.existsSync(path.join(opts.outDir, 'today.png'))) {
+    const latestPng = path.join(opts.outDir, `${latestEntry.slug}.png`);
+    if (fs.existsSync(latestPng)) {
+      fs.copyFileSync(latestPng, path.join(opts.outDir, 'today.png'));
+    }
+  }
+
+  fs.writeFileSync(metaPath, JSON.stringify(archive, null, 2) + '\n');
+  fs.writeFileSync(path.join(opts.outDir, 'index.html'), renderIndexHtml(isToday ? primaryMeta : latestEntry, archive));
+}
+
+if (require.main === module) {
+  buildPages(parseArgs(process.argv.slice(2))).catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
+
+module.exports = { buildPages, toArchiveSlug, shiftIsoDate };

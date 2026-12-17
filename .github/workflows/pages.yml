@@ -1,0 +1,89 @@
+name: Deploy Crossword to GitHub Pages
+
+on:
+  schedule:
+    # Runs daily at 10:10 UTC (5:10 AM EST / 6:10 AM EDT) so today's puzzle is ready by morning.
+    - cron: '10 10 * * *'
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Optional puzzle date (YYYY-MM-DD) to add/rebuild instead of today'
+        required: false
+        default: ''
+      backfill_days:
+        description: 'Number of previous days to backfill if missing'
+        required: false
+        default: '7'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Smoke test parser and renderer
+        run: |
+          node -e '
+            const parse = require("./src/parseNYT");
+            const puzzle = parse(require("./reference/sampleMidi.json"));
+            if (!puzzle.clues.across.length) throw new Error("parse produced no clues");
+            require("./src/renderGrid")(puzzle);
+            require("./src/renderCrossword")(puzzle, null, { answers: true });
+            console.log(`smoke ok: ${puzzle.clues.across.length} across, ${puzzle.clues.down.length} down`);
+          '
+
+      - name: Checkout existing gh-pages archive
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git clone --depth 1 --branch gh-pages "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" dist 2>/dev/null; then
+            echo "Loaded existing gh-pages branch"
+          else
+            mkdir -p dist
+            git -C dist init -b gh-pages
+            git -C dist remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          fi
+
+      - name: Render today's puzzle and archive PNGs
+        env:
+          IMAGE_WIDTH: 384
+          PUZZLE_DATE: ${{ inputs.date || '' }}
+          BACKFILL_DAYS: ${{ inputs.date && '0' || inputs.backfill_days || '7' }}
+        run: node src/buildPages.js --out dist
+
+      - name: Commit and push to gh-pages
+        run: |
+          git -C dist config user.name "github-actions[bot]"
+          git -C dist config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C dist add -A
+          if [ -n "$(git -C dist status --porcelain)" ]; then
+            git -C dist commit -m "Update NYT Midi Pages ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git -C dist push -u origin gh-pages
+          else
+            echo "No changes to publish"
+          fi

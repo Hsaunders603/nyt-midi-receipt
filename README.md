@@ -33,23 +33,23 @@ Designed for Bluetooth-only thermal printers that print through a mobile app
    npm start
    ```
 
-   By default, the server listens on port `6434` and renders images at `576`px wide:
+   By default, the server listens on port `6434` and renders images at `384`px wide (sized for 51mm / 58mm thermal printers with a 48mm printhead at 203 DPI):
 
    ```
    NYT Midi crossword server on http://localhost:6434
-   Default image width: 576px
+   Default image width: 384px
    ```
 
-3. *(Optional)* Set a different port or default width (for example, `384`px for a 58mm printer):
+3. *(Optional)* Set a different port or default width (for example, `576`px for an 80mm or 300 DPI printer):
 
    **macOS / Linux:**
    ```sh
-   IMAGE_WIDTH=384 PORT=6434 npm start
+   IMAGE_WIDTH=576 PORT=6434 npm start
    ```
 
    **Windows PowerShell:**
    ```powershell
-   $env:IMAGE_WIDTH="384"; $env:PORT="6434"; npm start
+   $env:IMAGE_WIDTH="576"; $env:PORT="6434"; npm start
    ```
 
 ### Option 2: Run with Docker
@@ -60,7 +60,7 @@ Designed for Bluetooth-only thermal printers that print through a mobile app
    docker compose up -d --build
    ```
 
-2. Edit [docker-compose.yml](docker-compose.yml) if you want to change `IMAGE_WIDTH` (e.g., `384` for 58mm paper) or the exposed port.
+2. Edit [docker-compose.yml](docker-compose.yml) if you want to change `IMAGE_WIDTH` (e.g., `576` for 80mm paper or 300 DPI printers) or the exposed port.
 
 3. Check logs or stop the server:
 
@@ -96,14 +96,14 @@ You can combine any of these on `/crossword.png` or `/print`:
 | --- | --- | --- |
 | `date` | `?date=2026-07-16` | Fetch a specific date (`YYYY-MM-DD`). Defaults to today's puzzle. |
 | `answers` | `?answers=1` | Append the answer key (`1A`, `1D`, …) at the bottom of the image. |
-| `width` | `?width=384` | Output width in pixels (clamped to `240`–`1200`; overrides `IMAGE_WIDTH`). Also supported on `/grid.png`. |
+| `width` | `?width=576` | Output width in pixels (clamped to `240`–`1200`; overrides `IMAGE_WIDTH`). Also supported on `/grid.png` and `/preview`. |
 
 ### Choosing the right `width` for your thermal printer
 
 Rendering at your printer's exact dot width avoids blurry downscaling in the printer app:
 
-- **58mm Bluetooth thermal printers** (most pocket printers): use `384` (`?width=384` or `IMAGE_WIDTH=384`)
-- **80mm thermal printers**: use `576` (the default)
+- **51mm / 58mm Bluetooth thermal printers (203 DPI, 48mm printhead)**: use `384` (the default)
+- **80mm thermal printers (or 300 DPI 51mm/58mm printers)**: use `576` (`?width=576` or `IMAGE_WIDTH=576`)
 
 ---
 
@@ -111,37 +111,57 @@ Rendering at your printer's exact dot width avoids blurry downscaling in the pri
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `IMAGE_WIDTH` | `576` | Default PNG width in pixels when `?width=` is not specified |
+| `IMAGE_WIDTH` | `384` | Default PNG width in pixels when `?width=` is not specified |
 | `PORT` | `6434` | HTTP port the server listens on |
+
+---
+
+## Remote Hosting with GitHub Pages (No Server Required)
+
+The workflow in [.github/workflows/pages.yml](.github/workflows/pages.yml) builds static `384`px PNGs once every morning (`10:10 UTC` — `5:10 AM EST` / `6:10 AM EDT`) and publishes them to the `gh-pages` branch so you can fetch today's puzzle or archived dates from anywhere on your phone.
+
+### 1. Enable GitHub Pages (one-time setup)
+
+1. Push this repo to GitHub (must be a public repo on the free GitHub plan).
+2. In your GitHub repo, go to **Actions → Deploy Crossword to GitHub Pages → Run workflow** to publish the initial `gh-pages` branch.
+3. Go to **Settings → Pages → Build and deployment**:
+   - **Source:** `Deploy from a branch`
+   - **Branch:** `gh-pages` / `/ (root)`
+4. Your site will be live at `https://hsaunders603.github.io/nyt-midi-receipt/` (replace with your GitHub username/repo if forked).
+
+### 2. GitHub Pages URLs
+
+- `https://hsaunders603.github.io/nyt-midi-receipt/today.png` — Today's full crossword PNG
+- `https://hsaunders603.github.io/nyt-midi-receipt/today-answers.png` — Today's crossword with answers
+- `https://hsaunders603.github.io/nyt-midi-receipt/today-grid.png` — Today's grid image only
+- `https://hsaunders603.github.io/nyt-midi-receipt/12152026.png` — Archive PNG for a specific date (`MMDDYYYY.png`, e.g. `12152026.png` for Dec 15, 2026)
+- `https://hsaunders603.github.io/nyt-midi-receipt/12152026-answers.png` — Archive PNG with answers
+- `https://hsaunders603.github.io/nyt-midi-receipt/` — Index page with today's puzzle and archive links
+
+> **Note:** GitHub Pages requires the `.png` extension so responses return `Content-Type: image/png` directly to iOS Shortcuts and Safari. To add an older date on demand, run **Actions → Deploy Crossword to GitHub Pages → Run workflow** and enter `date` as `YYYY-MM-DD`.
 
 ---
 
 ## Setup with Siri (iOS Shortcuts)
 
-To trigger this from your iPhone, your phone needs to reach the computer running the server:
-- **Same Wi-Fi network:** Find your server's local IP (e.g., `192.168.1.50`) and use `http://192.168.1.50:6434/crossword.png` (don't use `localhost` on your iPhone, as `localhost` refers to the phone itself). Make sure your computer's firewall allows incoming TCP traffic on port `6434`.
-- **Away from home:** Put the server behind Tailscale or your preferred private VPN/reverse proxy and use that hostname/IP.
-
-### Shortcut A: Share directly to your Bluetooth printer app (Recommended)
+### Shortcut A: Remote GitHub Pages (Works Anywhere — Recommended)
 
 1. Open the **Shortcuts** app on your iPhone and tap **+** to create a new shortcut.
 2. Rename the shortcut to the phrase you want to say to Siri — for example, **`Print the midi`**.
 3. Add action **Get Contents of URL**:
-   - Set **URL** to `http://<your-server-ip>:6434/crossword.png`
-   - *(If using a 58mm printer)* Set **URL** to `http://<your-server-ip>:6434/crossword.png?width=384`
-   - *(Optional)* Add `&answers=1` if you want answers included.
+   - Set **URL** to `https://hsaunders603.github.io/nyt-midi-receipt/today.png`
+   - *(Optional)* Use `today-answers.png` if you want the answer key included.
 4. Add action **Share** (the input automatically connects to the image from **Get Contents of URL**).
 5. Run it once manually or say **"Hey Siri, print the midi"**, then pick your Bluetooth thermal printer app from the iOS Share Sheet.
 
 > **Tip:** If your printer app doesn't appear in the Share Sheet, replace step 4 with **Save to Photo Album** (to `Recents`) followed by **Open App** (selecting your printer app) so you can immediately pick the latest photo and print.
 
-### Shortcut B: Open in Safari (like a direct link)
+### Shortcut B: Local / LAN Server
 
-If you just want a link that displays the crossword image on screen:
-
-1. Create a shortcut named **`Show the midi`** (or any Siri phrase).
-2. Add action **Open URLs** with `http://<your-server-ip>:6434/crossword.png` (or `/print`).
-3. Say **"Hey Siri, show the midi"** to open the image in Safari, where you can view, save, or share it.
+If you are running `npm start` or Docker on your own machine instead of GitHub Pages:
+- **Same Wi-Fi network:** Find your server's local IP (e.g., `192.168.1.50`) and use `http://192.168.1.50:6434/crossword.png` (allow TCP port `6434` in your firewall).
+- **Away from home:** Put the local server behind Tailscale or your preferred private VPN/reverse proxy.
+- Use **Get Contents of URL** → **Share** (or **Open URLs** to view in Safari).
 
 ---
 
@@ -153,7 +173,7 @@ If you just want a link that displays the crossword image on screen:
   - Allow port `6434` through your computer's firewall (e.g., Windows Defender Firewall inbound rule for TCP `6434`).
   - Test `http://<your-server-ip>:6434/` in iPhone Safari first; you should see the plain-text endpoint list.
 - **Text looks slightly soft when printed:**
-  - Set `width` to match your printer's native dot width (`?width=384` for 58mm printers, `576` for 80mm).
+  - Set `width` to match your printer's native dot width (`384` is the default for 51mm/58mm 203 DPI printers; use `?width=576` for 80mm or 300 DPI printers).
 - **`Error: date must be YYYY-MM-DD` or `width must be a positive integer`:**
   - Check your query string formatting (`?date=2026-07-16&width=384`).
 
@@ -164,12 +184,15 @@ If you just want a link that displays the crossword image on screen:
 ```
 src/
   app.js              HTTP server and request validation
+  buildPages.js       Static PNG + archive generator for GitHub Pages
   fetchMidi.js        Fetches puzzle JSON and overlay art from NYT's v6 API
   parseNYT.js         Parses puzzle cells, clues, notes, and overlay URL
   formatPuzzle.js     Sanitizes emoji/accented text and wraps clue lines
   font5x9.js          Monochrome 5x9 ASCII bitmap font
   renderGrid.js       Renders the crossword grid + overlays as a PNG
   renderCrossword.js  Composes header, notes, grid, clues, and answers into one PNG
+.github/workflows/
+  pages.yml           Daily GitHub Actions build & deploy to gh-pages
 reference/
   sampleMidi.json     Captured API payload for offline testing
 ```

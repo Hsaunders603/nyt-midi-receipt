@@ -6,4 +6,4 @@ services:
     ports:
       - "6434:6434"
     environment:
-      IMAGE_WIDTH: 576
+      IMAGE_WIDTH: 384

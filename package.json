@@ -4,7 +4,8 @@
   "description": "Renders the NYT Midi crossword as a printable thermal-receipt PNG image",
   "main": "src/app.js",
   "scripts": {
-    "start": "node src/app.js"
+    "start": "node src/app.js",
+    "build:pages": "node src/buildPages.js"
   },
   "dependencies": {
     "pngjs": "^7.0.0",

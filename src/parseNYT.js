@@ -66,7 +66,7 @@ function parse(data) {
     clues[clue.direction.toLowerCase()].push({
       label: clue.label,
       text: clueText(clue.text),
-      answer: clue.cells.map((i) => board.cells[i].answer).join(''),
+      answer: clue.cells.map((i) => board.cells[i]?.answer || '').join(''),
     });
   }
 

@@ -1,5 +1,5 @@
 // Renders a parsed puzzle grid to a monochrome PNG buffer sized for a
-// thermal receipt printer (80mm ≈ 576 printable dots at 203 dpi).
+// thermal receipt printer (e.g., 51mm/58mm ≈ 384 dots, 80mm ≈ 576 dots at 203 dpi).
 
 const { PNG } = require('pngjs');
 
@@ -17,15 +17,17 @@ const DIGITS = {
   9: ['01110', '10001', '10001', '01111', '00001', '00010', '01100'],
 };
 
-const MAX_WIDTH = 560; // dots, leaves a little margin on 576-dot paper
+const MAX_WIDTH = 384; // dots, default for 51mm/58mm thermal paper (48mm printable)
+const MIN_CELL = 8; // prevents zero-size cells and divide-by-zero in overlay mapping
 const LINE = 2; // grid line thickness in px
 const FONT_SCALE = 2; // 5x7 font -> 10x14 px labels
 
 // Overlay art shares NYT's SVG coordinate space: a 3-unit frame, then one
-// 55-unit box per cell. Walls are opaque black; the arrows are that same black
-// at roughly a third alpha, which is why they read as pink on screen. Averaging
-// alpha over each destination pixel's source box keeps walls, arrows and
-// antialiased edges alike, with no separate colour path.
+// 55-unit box per cell. Overlays range from black walls and semi-transparent
+// arrows to full-color artwork (e.g. light parchment maps or tan bags).
+// Measuring effective darkness on white — alpha * (1 - luminance) — lets dark
+// ink render solid black while lighter tinted shapes become a dot screen, and
+// transparent/very faint textures stay white so cells remain writable.
 // Shaded squares have to survive a 1-bit printer, so they become a dot screen
 // rather than grey. The screen is aligned to the image instead of the cell, so
 // a run of shaded squares reads as one continuous field.
@@ -33,7 +35,8 @@ const SHADE_PITCH = 2; // one dot per 2x2 px, ~25% coverage
 
 const SVG_FRAME = 3;
 const SVG_CELL = 55;
-const OVERLAY_INK = 0.22; // averaged coverage that counts as ink
+const OVERLAY_INK = 0.30; // effective darkness that counts as solid black ink
+const OVERLAY_SHADE = 0.17; // lighter tinted overlay art -> dot screen
 
 /**
  * @param {ReturnType<require('./parseNYT')>} puzzle
@@ -43,9 +46,14 @@ const OVERLAY_INK = 0.22; // averaged coverage that counts as ink
  */
 function renderGrid(puzzle, overlay, { maxWidth = MAX_WIDTH } = {}) {
   const { width: cols, height: rows, cells } = puzzle;
+  if (!cols || !rows) {
+    throw new Error('puzzle dimensions must be positive');
+  }
 
-  const cell = Math.floor((maxWidth - LINE) / cols);
-  const labelScale = cell >= 28 ? FONT_SCALE : 1;
+  const targetW = Number.isFinite(maxWidth) ? maxWidth : MAX_WIDTH;
+  const cell = Math.max(MIN_CELL, Math.floor((targetW - LINE) / cols));
+  const labelScale = cell >= 32 ? FONT_SCALE : 1;
+  const labelOffset = cell >= 42 ? 4 : 2;
   const imgW = cols * cell + LINE;
   const imgH = rows * cell + LINE;
 
@@ -77,7 +85,7 @@ function renderGrid(puzzle, overlay, { maxWidth = MAX_WIDTH } = {}) {
 
   const drawLabel = (text, x, y) => {
     // White backing so labels stay readable on top of circles.
-    const pad = labelScale;
+    const pad = cell >= 42 ? labelScale : 1;
     const w = text.length * 6 * labelScale - labelScale;
     fillWhite(x - pad, y - pad, w + pad * 2, 7 * labelScale + pad * 2);
     let cursor = x;
@@ -120,7 +128,7 @@ function renderGrid(puzzle, overlay, { maxWidth = MAX_WIDTH } = {}) {
   for (let c = 0; c <= cols; c++) fillRect(c * cell, 0, LINE, imgH);
   for (let r = 0; r <= rows; r++) fillRect(0, r * cell, imgW, LINE);
 
-  // Cells
+  // Cells (background fills & circles first; labels go last so they stay crisp over overlay art)
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const data = cells[r * cols + c];
@@ -132,11 +140,20 @@ function renderGrid(puzzle, overlay, { maxWidth = MAX_WIDTH } = {}) {
       }
       if (data.shaded) drawShade(x, y, cell - LINE);
       if (data.circled) drawCircle(x, y, cell - LINE);
-      if (data.label) drawLabel(data.label, x + 4, y + 4);
     }
   }
 
   if (overlay) drawOverlay(overlay, { cols, rows, cell, imgW, imgH, setBlack });
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const data = cells[r * cols + c];
+      if (data.blocked || !data.label) continue;
+      const x = c * cell + LINE;
+      const y = r * cell + LINE;
+      drawLabel(data.label, x + labelOffset, y + labelOffset);
+    }
+  }
 
   return PNG.sync.write(png);
 }
@@ -169,17 +186,25 @@ function drawOverlay(overlay, { cols, rows, cell, imgW, imgH, setBlack }) {
       const sx0 = Math.floor(toSourceX(x - 0.5));
       const sx1 = Math.max(Math.ceil(toSourceX(x + 0.5)), sx0 + 1);
 
-      let alpha = 0;
+      let inkSum = 0;
       let samples = 0;
       for (let sy = sy0; sy < sy1; sy++) {
         if (sy < 0 || sy >= art.height) continue;
         for (let sx = sx0; sx < sx1; sx++) {
           if (sx < 0 || sx >= art.width) continue;
-          alpha += art.data[(sy * art.width + sx) * 4 + 3];
+          const idx = (sy * art.width + sx) * 4;
+          const lum = (0.299 * art.data[idx] + 0.587 * art.data[idx + 1] + 0.114 * art.data[idx + 2]) / 255;
+          inkSum += (art.data[idx + 3] / 255) * (1 - lum);
           samples++;
         }
       }
-      if (samples && alpha / samples / 255 >= OVERLAY_INK) setBlack(x, y);
+      if (!samples) continue;
+      const ink = inkSum / samples;
+      if (ink >= OVERLAY_INK) {
+        setBlack(x, y);
+      } else if (ink >= OVERLAY_SHADE && x % SHADE_PITCH === 0 && y % SHADE_PITCH === 0) {
+        setBlack(x, y);
+      }
     }
   }
 }

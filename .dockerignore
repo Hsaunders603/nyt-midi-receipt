@@ -1,6 +1,6 @@
 node_modules
 reference
-deploy-mateo-bee.sh
+dist
 README.md
 Dockerfile
 docker-compose.yml
